@@ -37,6 +37,9 @@ const CH_JOBS_1 = process.env.JOBS_CHANNEL_ID || '1149900706543833208';    // Tr
 const CH_JOBS_2 = process.env.TRUCKY_CHANNEL_ID || '1392644970438983720';  // TruckyApp
 const JOB_CHANNELS = [CH_JOBS_1, CH_JOBS_2].filter(Boolean);
 
+// Trvalý TOP 25 žebříček
+const LIVE_LEADERBOARD_CHANNEL_ID = process.env.LIVE_LEADERBOARD_CHANNEL_ID || '1576719446653800669';
+
 // Kanál pro hlášky z eventů na cestách, konvojů a výher z kola
 const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || null;
 
@@ -49,6 +52,25 @@ const BRAND_COLOR = 0xFF2C57;
 const CONVOY_WINDOW_MS = 5 * 60 * 1000;      // 5 minut rozestup pro Vánoční konvoj
 const CONVOY_BONUS_SILVER = 10;              // Odměna za konvoj
 const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;  // 10 minut křížová ochrana proti duplikátům (TB + TruckyApp)
+
+// ─────────────────────────────────────────────
+// KOLO ŠTĚSTÍ – GIF & OBRÁZKY VÝHER
+// ─────────────────────────────────────────────
+const WHEEL_SPIN_GIF = 'https://cdn.jumpshare.com/preview/Bv6H_K-t6zPDn_ZIdFASczsskUn1TOVbAb17FDD4f3uZcgGqVIXyNhQUyjBt1uepRqqrWlBGJRROiicykbA-wJU9x-rDa7eNpOdGof-eC0U-kPHS19H4h3unf';
+const WHEEL_SPIN_DURATION_MS = 3500; // Jak dlouho se kolo točí před odhalením výhry (3,5 s)
+
+// Volitelné finální obrázky výher (až je budeš mít, stačí doplnit URL)
+const WHEEL_RESULT_IMAGES = {
+  map_dlc: '',
+  tuning_dlc: '',
+  paint_dlc: '',
+  gold_10: '',
+  gold_5: '',
+  gold_1: '',
+  silver_25: '',
+  silver_10: '',
+  coal: ''
+};
 
 if (!TOKEN) throw new Error('❌ DISCORD_TOKEN chybí.');
 if (!CLIENT_ID) console.warn('⚠️ CLIENT_ID chybí.');
@@ -291,7 +313,6 @@ function cityMatches(tbValue, expected) {
 function extractJobDataFromEmbed(embed) {
   if (!embed) return null;
 
-  // 1) Řidič (TB používá author.name, TruckyApp author.name / title / pole Řidič)
   let driver = embed.author?.name ? String(embed.author.name).trim() : null;
   if (!driver && embed.fields?.length > 0) {
     const driverField = embed.fields.find(f =>
@@ -305,7 +326,6 @@ function extractJobDataFromEmbed(embed) {
   }
   if (!driver) return null;
 
-  // 2) Odkud / Kam z polí
   const fromField = embed.fields?.find(f => f.name && /(odkud|from|source|start)/i.test(f.name));
   const toField   = embed.fields?.find(f => f.name && /(kam|to|destination|end)/i.test(f.name));
 
@@ -317,7 +337,6 @@ function extractJobDataFromEmbed(embed) {
     ...(embed.fields?.map(f => `${f.name}\n${f.value}`) || [])
   ].filter(Boolean).join('\n');
 
-  // Fallback pro TruckyApp (pokud jsou města v description pod Odkud/From)
   if (!rawOrigin) {
     const m = allText.match(/(?:Odkud|From|Source)\s*[:\n]\s*(?:[\u{1F1E6}-\u{1F1FF}]{2}\s*)?(.+?)(?:\r?\n|$)/iu);
     if (m) rawOrigin = normalizeLocation(m[1]);
@@ -329,7 +348,6 @@ function extractJobDataFromEmbed(embed) {
 
   if (!rawOrigin || !rawDest) return null;
 
-  // 3) Vzdálenost (km / mi)
   let km = null;
   const kmMatch =
     allText.match(/(?:Uznaná vzdálenost|Uznana vzdalenost|Distance|Driven Distance|Vzdálenost|Vzdialenosť|Trajet|Strecke|Przejechany dystans)\s*[:\n]?\s*([\d\s.,]+)\s*(km|mi)/im) ||
@@ -342,18 +360,11 @@ function extractJobDataFromEmbed(embed) {
     }
   }
 
-  // 4) Volitelné ID zakázky (#12345)
   const titleText = embed.title || '';
   const jobIdMatch = titleText.match(/#(\d+)/) || allText.match(/#(\d+)/);
   const jobId = jobIdMatch ? `job_${jobIdMatch[1]}` : null;
 
-  return {
-    driver,
-    rawOrigin,
-    rawDest,
-    km,
-    jobId
-  };
+  return { driver, rawOrigin, rawDest, km, jobId };
 }
 
 // ─────────────────────────────────────────────
@@ -546,7 +557,6 @@ function loadProcessed() {
   try {
     if (!fs.existsSync(PROCESSED_PATH)) return { messages: {}, jobIds: {}, recentDeliveries: [] };
     const raw = JSON.parse(fs.readFileSync(PROCESSED_PATH, 'utf8'));
-    // Zpětná kompatibilita, kdyby byl soubor ve starém formátu
     if (!raw.messages) return { messages: raw, jobIds: {}, recentDeliveries: [] };
     if (!raw.jobIds) raw.jobIds = {};
     if (!raw.recentDeliveries) raw.recentDeliveries = [];
@@ -570,7 +580,6 @@ function isDuplicateJob(messageId, jobId, driver, from, to, ts) {
   if (processed.messages[messageId]) return 'message_id';
   if (jobId && processed.jobIds[jobId]) return 'job_id';
 
-  // Křížová ochrana TB <-> TruckyApp: stejný řidič + stejná trasa do 10 minut
   const driverNorm = normalizeNameForMatch(driver);
   const routeKey = buildRouteKey(from, to);
 
@@ -594,7 +603,6 @@ function markJobProcessed(messageId, jobId, driver, from, to, ts) {
     ts
   });
 
-  // Udržuj jen posledních 5000 záznamů v paměti
   if (processed.recentDeliveries.length > 5000) {
     processed.recentDeliveries = processed.recentDeliveries.slice(-4000);
   }
@@ -750,7 +758,7 @@ const client = new Client({
   ]
 });
 
-let config = loadConfig() || { channelId: null, lastPublishedDay: 0, messages: {} };
+let config = loadConfig() || { channelId: null, lastPublishedDay: 0, messages: {}, liveLeaderboardMessageId: null };
 
 async function sendEventLog(content) {
   const targetChannelId = EVENT_LOG_CHANNEL_ID || config.channelId || CH_JOBS_1;
@@ -910,7 +918,6 @@ async function runHistoryAnalysis(isFullReset = false) {
   let rewarded = 0;
   let duplicates = 0;
 
-  // Stáhneme zprávy z obou kanálů a seřadíme chronologicky, aby dedup fungoval deterministicky
   const allMessages = [];
   for (const chId of JOB_CHANNELS) {
     const channel = await client.channels.fetch(chId).catch(() => null);
@@ -1042,6 +1049,7 @@ client.on("interactionCreate", async interaction => {
     });
   }
 
+  // /kolo – s animovaným GIFem a odhalením výhry
   if (interaction.commandName === "kolo") {
     const SPIN_COST = 50;
     const primary = getPrimaryTbForDiscordUser(interaction.user.id);
@@ -1062,44 +1070,88 @@ client.on("interactionCreate", async interaction => {
       cloverMsg = "\n*(🍀 Použit Čtyřlístek štěstí — dvojnásobná šance na DLC a zlaté!)*";
     }
 
+    // 1) Nejdřív pošleme točící se GIF
+    await interaction.reply({
+      embeds: [{
+        title: "🎡 Vánoční kolo štěstí se točí...",
+        description: `${interaction.user} roztočil kolo za **${SPIN_COST} 🥈**!${cloverMsg}\n\n*Drž si palce, za chvíli se dozvíš výsledek...*`,
+        image: { url: WHEEL_SPIN_GIF },
+        color: BRAND_COLOR
+      }]
+    });
+
+    // 2) Vylosujeme výsledek
     const roll = Math.random() * 100;
     const adminPing = ADMIN_ROLE_ID ? `<@&${ADMIN_ROLE_ID}>` : "**@Admin**";
-    let c = 0, resultText = "", isDlcWin = false;
+    let c = 0, resultText = "", resultColor = 0x444444, resultImage = "", isDlcWin = false;
 
     if (roll < (c += 0.5 * luckMult)) {
       resultText = `🗺️ **JACKPOT! Vyhrál jsi MAPOVÉ DLC!** ${adminPing}`;
+      resultColor = 0xFFD700;
+      resultImage = WHEEL_RESULT_IMAGES.map_dlc;
       isDlcWin = true;
     } else if (roll < (c += 1.0 * luckMult)) {
       resultText = `🔧 **VELKÁ VÝHRA! Vyhrál jsi TUNING PACK!** ${adminPing}`;
+      resultColor = 0xFFD700;
+      resultImage = WHEEL_RESULT_IMAGES.tuning_dlc;
       isDlcWin = true;
     } else if (roll < (c += 3.0 * luckMult)) {
       resultText = `🎨 **VÝHRA! Vyhrál jsi PAINT JOB DLC!** ${adminPing}`;
+      resultColor = 0xFFA500;
+      resultImage = WHEEL_RESULT_IMAGES.paint_dlc;
       isDlcWin = true;
     } else if (roll < (c += 0.5 * luckMult)) {
       addTokens(primary.tbName, 0, 10);
       await tryAssignGoldRoleForTb(primary.tbName);
       resultText = `🥇 **EXTRÉMNÍ ŠTĚSTÍ! Vyhrál jsi 10 zlatých žetonů!**`;
+      resultColor = 0xFFD700;
+      resultImage = WHEEL_RESULT_IMAGES.gold_10;
     } else if (roll < (c += 1.5 * luckMult)) {
       addTokens(primary.tbName, 0, 5);
       await tryAssignGoldRoleForTb(primary.tbName);
       resultText = `🥇 **PARÁDA! Vyhrál jsi 5 zlatých žetonů!**`;
+      resultColor = 0xFFD700;
+      resultImage = WHEEL_RESULT_IMAGES.gold_5;
     } else if (roll < (c += 6.0 * luckMult)) {
       addTokens(primary.tbName, 0, 1);
       await tryAssignGoldRoleForTb(primary.tbName);
       resultText = `🥇 **Pěkně! Vyhrál jsi 1 zlatý žeton!**`;
+      resultColor = 0xFFD700;
+      resultImage = WHEEL_RESULT_IMAGES.gold_1;
     } else if (roll < (c += 7.5)) {
       addTokens(primary.tbName, 25, 0);
       resultText = `🥈 **Polovina zpět!** Vyhrál jsi **25 stříbrných žetonů**.`;
+      resultColor = 0xC0C0C0;
+      resultImage = WHEEL_RESULT_IMAGES.silver_25;
     } else if (roll < (c += 25.0)) {
       addTokens(primary.tbName, 10, 0);
       resultText = `🥈 **Cena útěchy!** Vyhrál jsi **10 stříbrných žetonů**.`;
+      resultColor = 0xC0C0C0;
+      resultImage = WHEEL_RESULT_IMAGES.silver_10;
     } else {
       resultText = `🪨 **Uhlí od čerta!** Tentokrát to nevyšlo, zkus to příště.`;
+      resultColor = 0x444444;
+      resultImage = WHEEL_RESULT_IMAGES.coal;
     }
 
-    await interaction.reply({
-      content: `🎡 **Kolo štěstí** — ${interaction.user} zatočil za **${SPIN_COST} 🥈**:\n\n${resultText}${cloverMsg}\n\nAktuální stav: 🥇 **${primary.entry.gold}** | 🥈 **${primary.entry.silver}**`
+    // 3) Počkáme na dotočení GIFu a ukážeme výsledek
+    await new Promise(res => setTimeout(res, WHEEL_SPIN_DURATION_MS));
+
+    const resultEmbed = {
+      title: "🎡 Vánoční kolo štěstí – Výsledek!",
+      description:
+        `${interaction.user} zatočil za **${SPIN_COST} 🥈**:\n\n` +
+        `${resultText}${cloverMsg}\n\n` +
+        `Aktuální stav: 🥇 **${primary.entry.gold}** | 🥈 **${primary.entry.silver}**`,
+      color: resultColor
+    };
+    if (resultImage) resultEmbed.image = { url: resultImage };
+
+    await interaction.editReply({
+      content: isDlcWin ? `${adminPing}` : "",
+      embeds: [resultEmbed]
     });
+
     if (isDlcWin) await sendEventLog(`🎉 **VÝHRA DLC NA KOLE ŠTĚSTÍ!** ${interaction.user} vytočil: ${resultText}`);
     return;
   }
@@ -1281,6 +1333,7 @@ client.on("interactionCreate", async interaction => {
     });
     try {
       const { scanned, rewarded, duplicates } = await runHistoryAnalysis(isFull);
+      await updateLiveLeaderboard();
       await interaction.followUp({
         content: `✅ Hotovo.\nProhlédnuto zpráv: **${scanned}**\nPřiděleno odměn: **${rewarded}**\nIgnorováno duplikátů: **${duplicates}**`,
         ephemeral: true
@@ -1319,6 +1372,7 @@ client.on("interactionCreate", async interaction => {
 
     addTokens(tbNameToUse, addSilver, addGold);
     await tryAssignGoldRoleForTb(tbNameToUse);
+    await updateLiveLeaderboard();
 
     return interaction.reply({
       content: `✅ Upraveno pro ${user} (**${tbNameToUse}**): 🥇 **${addGold >= 0 ? '+' : ''}${addGold}**, 🥈 **${addSilver >= 0 ? '+' : ''}${addSilver}**.`
@@ -1339,7 +1393,6 @@ client.on('messageCreate', async (message) => {
     const job = extractJobDataFromEmbed(embed);
     if (!job) continue;
 
-    // 3vrstvá kontrola duplikátů (zpráva, job ID, 10min okno TB <-> TruckyApp)
     const dupReason = isDuplicateJob(message.id, job.jobId, job.driver, job.rawOrigin, job.rawDest, ts);
     if (dupReason) {
       console.log(`[LIVE-DUP:${dupReason}] Přeskočeno pro ${job.driver} (${job.rawOrigin} -> ${job.rawDest})`);
@@ -1350,7 +1403,6 @@ client.on('messageCreate', async (message) => {
     const match = findMatchingRoute(job.rawOrigin, job.rawDest, ts, entry);
     if (!match) continue;
 
-    // Ihned označíme jako zpracované, aby souběžný webhook z druhé aplikace neprošel
     markJobProcessed(message.id, job.jobId, entry.tbName, job.rawOrigin, job.rawDest, ts);
 
     await tryAutoLinkTbToDiscord(entry.tbName);
@@ -1419,17 +1471,76 @@ async function autoUpdate() {
 }
 
 // ─────────────────────────────────────────────
+// TRVALÝ TOP 25 ŽEBŘÍČEK (automatický edit jedné zprávy)
+// ─────────────────────────────────────────────
+async function updateLiveLeaderboard() {
+  if (!LIVE_LEADERBOARD_CHANNEL_ID) return;
+
+  try {
+    const channel = await client.channels.fetch(LIVE_LEADERBOARD_CHANNEL_ID);
+    if (!channel || !channel.isTextBased()) return;
+
+    const entries = Object.entries(tokens)
+      .sort(([, a], [, b]) => {
+        if (b.gold !== a.gold) return b.gold - a.gold;
+        return ((b.stats?.totalKm) || 0) - ((a.stats?.totalKm) || 0);
+      })
+      .slice(0, 25);
+
+    const lines = entries.length > 0
+      ? entries.map(([tbName, data], i) => {
+          const medal = i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : `**${i + 1}.**`;
+          const label = data.discordId ? `<@${data.discordId}>` : tbName;
+          const km = data.stats?.totalKm || 0;
+          return `${medal} ${label} — 🥇 **${data.gold}** *(🧭 ${km} km)*`;
+        })
+      : ['_Zatím nikdo nezískal žádné žetony._'];
+
+    const nowUnix = Math.floor(Date.now() / 1000);
+    const embed = {
+      title: '🏆 TOP 25 Řidičů – Adventní kalendář 2026',
+      description: lines.join('\n') + `\n\n🔄 *Poslední aktualizace: <t:${nowUnix}:R>*`,
+      color: BRAND_COLOR,
+      footer: { text: 'Řazeno podle zlatých žetonů (při shodě rozhodují km) • Aktualizace každé 3 minuty' }
+    };
+
+    if (config.liveLeaderboardMessageId) {
+      try {
+        const msg = await channel.messages.fetch(config.liveLeaderboardMessageId);
+        await msg.edit({ embeds: [embed] });
+        return;
+      } catch {
+        // Zpráva byla smazána, pošleme novou
+      }
+    }
+
+    const newMsg = await channel.send({ embeds: [embed] });
+    config.liveLeaderboardMessageId = newMsg.id;
+    saveConfig(config);
+  } catch (err) {
+    console.warn('Chyba při aktualizaci Live Leaderboardu:', err.message);
+  }
+}
+
+// ─────────────────────────────────────────────
 // Start bota
 // ─────────────────────────────────────────────
 client.once("ready", () => {
   console.log(`✅ Bot 2026 (TB + TruckyApp) přihlášen jako ${client.user.tag}`);
+
   autoUpdate().catch(console.error);
   setInterval(() => autoUpdate().catch(console.error), 60 * 1000);
+
+  updateLiveLeaderboard().catch(console.error);
+  setInterval(() => updateLiveLeaderboard().catch(console.error), 3 * 60 * 1000);
 
   setInterval(async () => {
     try {
       const { scanned, rewarded } = await runHistoryAnalysis(false);
-      if (rewarded > 0) console.log(`[AUTO-ANALYZE] Prohlédnuto ${scanned}, nových odměn: ${rewarded}.`);
+      if (rewarded > 0) {
+        console.log(`[AUTO-ANALYZE] Prohlédnuto ${scanned}, nových odměn: ${rewarded}.`);
+        await updateLiveLeaderboard();
+      }
     } catch (err) {
       console.error('[AUTO-ANALYZE] Chyba:', err);
     }
