@@ -1,1723 +1,1440 @@
 import 'dotenv/config';
 import {
-    Client, GatewayIntentBits, REST, Routes, SlashCommandBuilder,
-    EmbedBuilder, PermissionFlagsBits, AttachmentBuilder,
-    ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType
+  Client,
+  GatewayIntentBits,
+  REST,
+  Routes,
+  SlashCommandBuilder,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  AttachmentBuilder,
+  PermissionFlagsBits
 } from 'discord.js';
+
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
 // ─────────────────────────────────────────────
-// KONFIGURACE A CESTY
+// Cesty k souborům
 // ─────────────────────────────────────────────
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const USERS_PATH = path.join(__dirname, 'users_db.json');
-const SYSTEM_PATH = path.join(__dirname, 'system_db.json');
+const CONFIG_PATH = path.join(__dirname, 'calendar.json');
+const TOKENS_PATH = path.join(__dirname, 'tokens.json');
+const PROCESSED_PATH = path.join(__dirname, 'processed.json');
 
+// ─────────────────────────────────────────────
+// ENV VARS & NASTAVENÍ SERVERU
+// ─────────────────────────────────────────────
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
 
-// ID KANÁLŮ
-const CH_JOBS_1 = '1149900706543833208';
-const CH_JOBS_2 = '1392644970438983720';
-const CH_LOG = '1527691949711298813';
-const CH_CMDS = '1527691324231258132';
-const CH_DAILY_GOAL = '1505658956775686225';
-const CH_SECRET_CITY = '1527692298131865740';
-const CH_ROUTES = '1505189708693770300';
-const CH_BACKUP = '1505571130956578917';
-const CH_DRAW = '1528371949368250419'; // KANÁL PRO VÝPIS HRÁČŮ DO LOSOVÁNÍ
+// Kanály pro zakázky (TrucksBook + TruckyApp)
+const CH_JOBS_1 = process.env.JOBS_CHANNEL_ID || '1149900706543833208';    // TrucksBook
+const CH_JOBS_2 = process.env.TRUCKY_CHANNEL_ID || '1392644970438983720';  // TruckyApp
+const JOB_CHANNELS = [CH_JOBS_1, CH_JOBS_2].filter(Boolean);
 
-// ID ROLÍ
-const ROLE_KING = '1527690385822978169';
-const ROLE_QUESTMASTER = '1527690306554691775';
-const ROLE_3RD_ANNIVERSARY = '1392649848079257693';
-const ROLE_HUNTER_DNE = '1489757276435648552';
-const ROLE_SECRET_EXPLORER = '1500670331063505066';
+// Kanál pro hlášky z eventů na cestách, konvojů a výher z kola
+const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || null;
 
-const EVENT_COLOR = 0xFF8C00;
-const EVENT_START_DATE = new Date('2026-07-17T19:00:00+02:00').getTime();
-const EVENT_END_DATE = new Date('2026-07-25T19:00:00+02:00').getTime();
+// Role
+const GOLD_ROLE_ID = process.env.GOLD_ROLE_ID || '1445291140348772372';          // Role za 5+ zlatých
+const XMAS_TRUCKER_ROLE_ID = process.env.XMAS_TRUCKER_ROLE_ID || '';             // Role "Vánoční Trucker 26" (50 🥈)
+const ADMIN_ROLE_ID = process.env.ADMIN_ROLE_ID || '';                           // Role pro ping při výhře DLC
 
-let isDevMode = false;
+const BRAND_COLOR = 0xFF2C57;
+const CONVOY_WINDOW_MS = 5 * 60 * 1000;      // 5 minut rozestup pro Vánoční konvoj
+const CONVOY_BONUS_SILVER = 10;              // Odměna za konvoj
+const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;  // 10 minut křížová ochrana proti duplikátům (TB + TruckyApp)
+
+if (!TOKEN) throw new Error('❌ DISCORD_TOKEN chybí.');
+if (!CLIENT_ID) console.warn('⚠️ CLIENT_ID chybí.');
+if (!GUILD_ID) console.warn('⚠️ GUILD_ID chybí.');
 
 // ─────────────────────────────────────────────
-// DATA EVENTU A QUESTY
+// ADVENT 2026: ROUTES – 25 dní (6.12. 18:00 – 31.12. 18:00 CET)
 // ─────────────────────────────────────────────
-const PROGRESS_BAR_IMAGES = [
-    "https://i.imgur.com/0ykXCSw.png", "https://i.imgur.com/ztyvGOl.png", "https://i.imgur.com/gRoTYIp.png",
-    "https://i.imgur.com/07dm9dX.png", "https://i.imgur.com/Y33sOiw.png", "https://i.imgur.com/xsjB4zw.png",
-    "https://i.imgur.com/hgfThcQ.png", "https://i.imgur.com/ubs1ziZ.png", "https://i.imgur.com/wNvYdM4.png",
-    "https://i.imgur.com/eI7vsGB.png", "https://i.imgur.com/0JDLAbP.png", "https://i.imgur.com/QEzZmGW.png",
-    "https://i.imgur.com/Z5LC31T.png", "https://i.imgur.com/0Kt1Ww5.png", "https://i.imgur.com/5ZZfFW5.png",
-    "https://i.imgur.com/5ZePPlx.png", "https://i.imgur.com/QZYpTcm.png", "https://i.imgur.com/s5TDFs9.png",
-    "https://i.imgur.com/w1CU9yH.png", "https://i.imgur.com/IS65EZu.png", "https://i.imgur.com/dK4Fm8s.png"
-];
+const YEAR = 2026;
+const EVENT_START = Date.UTC(YEAR, 11, 6, 17, 0, 0); // 6.12.2026 18:00 CET = 17:00 UTC
 
-const ROUTES = [
-    { day: 1, start: "Praha", end: "Brno", displayCargo: "Nápoje", cargos: ["Nápoje", "Nápoj", "Beverages", "Bottled Water", "Carbonated Water", "Drinks", "Water", "Voda", "Pití"], goal: 50, img: "https://i.imgur.com/5XTW3FA.png", desc: "Přípravy na narozeninovou oslavu byly oficiálně zahájeny. Organizátoři zajistili první zásobu občerstvení. Vaším úkolem je bezpečně dopravit nápoje z Prahy na místo oslav v Brně." },
-    { day: 2, start: "Hamburk", end: "Brno", displayCargo: "Potřeby ke stolování", cargos: ["Potřeby ke stolování", "Stolování", "Tableware", "Potřeby", "Furniture", "Nábytek", "Stoly", "Židle", "Chairs", "Tables"], goal: 100, img: "https://i.imgur.com/7wR8bW6.png", desc: "Po zajištění občerstvení je potřeba připravit zázemí pro hosty. V Hamburku byly naloženy potřeby ke stolování, které budou využity při slavnostním občerstvení během oslav narozenin." },
-    { day: 3, start: "Bratislava", end: "Brno", displayCargo: "Květiny a stromy", cargos: ["Květiny", "Stromy", "Řezané květiny", "Cut Flowers", "Containerized Trees", "Potted Flowers", "Olive Trees", "Young Seedlings", "Květiny a stromy", "Flowers", "Trees", "Rostliny", "Plants", "Květina", "Strom", "Saplings"], goal: 150, img: "https://i.imgur.com/lymELya.png", desc: "Chceme, aby byla letošní oslava opravdu výjimečná. Ve spolupráci s floristy byla připravena rozsáhlá květinová a stromová výzdoba, kterou je nyní potřeba bezpečně dopravit z Bratislavy." },
-    { day: 4, start: "Štětín", end: "Brno", displayCargo: "Hračky", cargos: ["Hračky", "Toys", "Hračka", "Toy", "Hry", "Games", "Dolls", "Panenky", "Auta", "Cars", "Lego", "Puzzle"], goal: 200, img: "https://i.imgur.com/t6fcP9x.png", desc: "Na oslavu byli pozváni také rodinní příslušníci a nejmladší návštěvníci. Proto bylo rozhodnuto připravit speciální zábavnou zónu. Vaším úkolem je přepravit vybavení a dárky určené pro dětské návštěvníky." },
-    { day: 5, start: "Vídeň", end: "Brno", displayCargo: "Čokoláda a sladkosti", cargos: ["Čokoláda", "Chocolate", "Čokolády", "Candy", "Sladkosti", "Gummy Bears", "Chewing Gums", "Sladkost", "Bonbóny", "Cukrovinky", "Sweets", "Lízátka", "Cakes", "Dorty", "Cookies", "Sušenky"], goal: 250, img: "https://i.imgur.com/oWPrZey.png", desc: "Každá pořádná narozeninová oslava potřebuje dostatek sladkostí. Počet potvrzených hostů překonal všechna očekávání, a proto byla objednána mimořádná zásilka čokoládových výrobků z Vídně." },
-    { day: 6, start: "Poznaň", end: "Brno", displayCargo: "Limonády a nápoje", cargos: ["Limonáda", "Lemonade", "Limonády", "Carbonated Water", "Bottled Water", "Beverages", "Juice", "Juice Concentrate", "Soy Milk", "Coconut Milk", "Džus", "Nápoje", "Nápoj", "Pití", "Drinks", "Water", "Voda", "Soda", "Cola", "Energy Drink"], goal: 250, img: "https://i.imgur.com/J8tVmQU.png", desc: "Po aktualizaci seznamu hostů bylo zjištěno, že původní zásoby nebudou dostačovat. Organizátoři proto zajistili dodatečnou zásilku limonád, která musí být doručena včas před zahájením oslav." },
-    { day: 7, start: "Linec", end: "Brno", displayCargo: "Elektronika", cargos: ["Elektronika", "Electronics", "Elektroniku", "Computer", "Computers", "Medical Equipment", "High-Tech Device", "Počítače", "Technika", "Přístroje", "TV", "Televize", "Monitory", "Notebooky", "Laptops", "Mobily", "Phones", "Tablety", "Tablets"], goal: 250, img: "https://i.imgur.com/waiarlZ.png", desc: "Blíží se vyvrcholení příprav. Do Brna je potřeba dopravit profesionální ozvučovací a světelnou techniku, která zajistí hudební doprovod a atmosféru celé narozeninové oslavy." },
-    { day: 8, start: "Berlín", end: "Brno", displayCargo: "Pyrotechnika", cargos: ["Ohňostroj", "Pyrotechnika", "Fireworks", "Zábavní pyrotechnika", "Explosives", "Dynamite", "Ohňostroje", "Rachejtle", "Petardy", "Pyro", "Firecrackers", "Rockets"], goal: 250, img: "https://i.imgur.com/BO0Rgu6.png", desc: "Nastal čas na poslední a nejdůležitější úkol celé expedice. V Berlíně je připravena hlavní zásilka zábavní pyrotechniky určené pro slavnostní zakončení oslav. Vaším úkolem je bezpečně dopravit tento cenný náklad do Brna, kde po jeho doručení mohou být zahájeny oslavy." }
-];
-
-const QUESTS = [
-    { id: 0, tier: "common", type: "km", target: 1000, reward: 50, desc: "Zahřívačka: Ujeď celkem 1 000 km" },
-    { id: 1, tier: "common", type: "jobs", targetCount: 2, reward: 100, desc: "Novice: Odvez 2 eventové zakázky" },
-    { id: 2, tier: "common", type: "truck", target: "Iveco", targetCount: 2, reward: 100, desc: "Italský styl: Odvez 2 zakázky s Ivecem" },
-    { id: 3, tier: "common", type: "km", target: 3000, reward: 150, desc: "Cestovatel: Ujeď 3 000 km" },
-    { id: 4, tier: "common", type: "truck", target: "Renault", targetCount: 2, reward: 100, desc: "Francouzský šarm: Odvez 2 zakázky s Renaultem" },
-    { id: 5, tier: "common", type: "city", target: "Brno", targetCount: 3, reward: 250, desc: "Vítej v Brně: Doruč 3 zakázky do Brna" },
-    { id: 6, tier: "common", type: "truck", target: "DAF", targetCount: 3, reward: 150, desc: "Holandská klasika: Odvez 3 zakázky s DAFem" },
-    { id: 7, tier: "rare", type: "jobs", targetCount: 5, reward: 300, desc: "Párty dodávka: Odvez 5 eventových zakázek" },
-    { id: 8, tier: "rare", type: "km", target: 5000, reward: 300, desc: "Vytrvalec: Ujeď celkem 5 000 km" },
-    { id: 9, tier: "rare", type: "truck", target: "MAN", targetCount: 3, reward: 200, desc: "Německá síla: Odvez 3 zakázky s MANem" },
-    { id: 10, tier: "rare", type: "long_jobs", targetKm: 1500, targetCount: 2, reward: 400, desc: "Dálkař: 2 zakázky delší než 1500 km" },
-    { id: 11, tier: "rare", type: "truck", target: "Mercedes", targetCount: 3, reward: 250, desc: "Hvězda na cestách: Odvez 3 zakázky s Mercedesem" },
-    { id: 12, tier: "rare", type: "km", target: 10000, reward: 500, desc: "Maratonec: Ujeď celkem 10 000 km" },
-    { id: 13, tier: "rare", type: "city", target: "Praha", targetCount: 3, reward: 350, desc: "Pražák: Doruč 3 zakázky do Prahy" },
-    { id: 14, tier: "rare", type: "truck", target: "Scania", targetCount: 4, reward: 300, desc: "Věrnost značce: Odvez 4 zakázky se Scanií" },
-    { id: 15, tier: "epic", type: "jobs", targetCount: 10, reward: 500, desc: "Oslavenec: 10 eventových zakázek" },
-    { id: 16, tier: "epic", type: "long_jobs", targetKm: 2000, targetCount: 2, reward: 600, desc: "Evropan: 2 zakázky nad 2000 km" },
-    { id: 17, tier: "epic", type: "truck", target: "Volvo", targetCount: 4, reward: 300, desc: "Švédská ocel: Odvez 4 zakázky s Volvem" },
-    { id: 18, tier: "epic", type: "jobs", targetCount: 15, reward: 800, desc: "Veterán eventu: 15 eventových zakázek" },
-    { id: 19, tier: "epic", type: "long_jobs", targetKm: 2500, targetCount: 2, reward: 800, desc: "Extrém: 2 zakázky nad 2500 km" },
-    { id: 20, tier: "epic", type: "km", target: 20000, reward: 1000, desc: "Těžká váha: Ujeď celkem 20 000 km" },
-    { id: 21, tier: "epic", type: "jobs", targetCount: 25, reward: 1500, desc: "Hrdina výročí: 25 eventových zakázek" }
-];
-
-const SECRET_CITIES_LIST = [
-    "Aberdeen", "Birmingham", "Cambridge", "Cardiff", "Carlisle", "Dover", "Edinburgh", "Felixstowe",
-    "Glasgow", "Grimsby", "Liverpool", "Londýn", "Manchester", "Newcastle-upon-Tyne", "Plymouth",
-    "Sheffield", "Southampton", "Swansea", "Berlín", "Brémy", "Dortmund", "Drážďany", "Duisburg",
-    "Düsseldorf", "Erfurt", "Frankfurt nad Mohanem", "Hamburg", "Hannover", "Kassel", "Kiel",
-    "Kolín nad Rýnem", "Lipsko", "Magdeburg", "Mannheim", "Mnichov", "Norimberk", "Osnabrück",
-    "Rostock", "Stuttgart", "Calais", "Dijon", "Lille", "Lyon", "Mety", "Paříž", "Remeš",
-    "Štrasburk", "Štýrský Hradec", "Innsbruck", "Celovec", "Linec", "Salcburk", "Vídeň",
-    "Milán", "Turín", "Benátky", "Verona", "Bern", "Ženeva", "Curych", "Amsterdam", "Groningen",
-    "Rotterdam", "Poznaň", "Štětín", "Vratislav", "Brusel", "Lutych", "Brno", "Praha",
-    "Bratislava", "Lucemburk"
-];
+// Šablona pro 25 dní – až pošleš města a Imgur URL, jen to tu přepíšeme
+const ROUTES = Array.from({ length: 25 }, (_, i) => {
+  const day = i + 1;
+  return {
+    day,
+    activeImage: "https://i.imgur.com/HPMLtys.png",
+    expiredImage: "https://i.imgur.com/khFtCVK.png",
+    mapUrl: "https://i.imgur.com/rk0hYlg.png",
+    from: `MěstoStart${day}`,
+    to: `MěstoCíl${day}`,
+    distance: "500 km",
+    silver: day % 2 === 1 ? 10 : 5,
+    gold: day % 2 === 0 ? 1 : 0
+  };
+});
 
 // ─────────────────────────────────────────────
-// FUNKCE PRO NÁHODNÉ LOSOVÁNÍ
+// OBCHOD – definice boostů
 // ─────────────────────────────────────────────
-function getRandomQuestId() {
-    const roll = Math.random() * 100;
-    let targetTier = "common";
-    if (roll > 60 && roll <= 90) targetTier = "rare";
-    else if (roll > 90) targetTier = "epic";
+const SHOP_ITEMS = {
+  zimni_pneu: {
+    id: 'zimni_pneu',
+    name: '❄️ Zimní pneumatiky',
+    price: 30,
+    desc: '2× stříbrné žetony z eventových zakázek na 24 hodin + ochrana před Sněhovou kalamitou a Náledím.'
+  },
+  sane: {
+    id: 'sane',
+    name: '⏰ Sáně na poslední chvíli',
+    price: 10,
+    desc: 'Jednorázově prodlouží čas na dokončení denní trasy o +2 hodiny (do 20:00).'
+  },
+  ctyrlistek: {
+    id: 'ctyrlistek',
+    name: '🍀 Čtyřlístek štěstí',
+    price: 25,
+    desc: 'Jednorázově zdvojnásobí šanci na výhru DLC a zlatých žetonů při příštím zatočení v /kolo.'
+  },
+  talisman: {
+    id: 'talisman',
+    name: '🛡️ Ochranný Talisman',
+    price: 20,
+    desc: 'Jednorázově tě ochrání před Grinchem nebo Trollem na cestě.'
+  },
+  trucker_role: {
+    id: 'trucker_role',
+    name: '🎅 Vánoční Trucker 26',
+    price: 50,
+    desc: 'Speciální vánoční role na Discordu.'
+  }
+};
 
-    const validQuests = QUESTS.filter(q => q.tier === targetTier);
-    if (validQuests.length === 0) return 0;
-    const randomQ = validQuests[Math.floor(Math.random() * validQuests.length)];
-    return randomQ.id;
+// ─────────────────────────────────────────────
+// ADVENT – časová okna a pomocné funkce
+// ─────────────────────────────────────────────
+function getWindow(day) {
+  const start = Date.UTC(YEAR, 11, 5 + day, 17, 0, 0);
+  const end   = Date.UTC(YEAR, 11, 6 + day, 17, 0, 0);
+  return { start, end };
 }
 
-function getRandomDailyGoal() {
-    const roll = Math.random() * 100;
-    if (roll <= 25) {
-        const goals = [50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150];
-        return { goal: goals[Math.floor(Math.random() * goals.length)], reward: "🎨 3x Paint Job dle výběru" };
-    }
-    if (roll <= 40) {
-        return { goal: 250, reward: "🚚 3x Trailer / Tuning Pack dle výběru" };
-    }
-    if (roll <= 45) {
-        return { goal: 500, reward: "🗺️ 1x Mapové DLC do 8,99 EUR" };
-    }
-    if (roll <= 75) {
-        const goals = [100, 110, 120, 130, 140, 150];
-        return { goal: goals[Math.floor(Math.random() * goals.length)], reward: "🚚 1x Trailer / Tuning Pack dle výběru" };
-    }
-    return { goal: 50, reward: "🎨 1x Paint Job dle výběru" };
+function loadConfig() {
+  try {
+    if (!fs.existsSync(CONFIG_PATH)) return null;
+    return JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function saveConfig(cfg) {
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg, null, 2));
+}
+
+function getTodaysDay(nowMs) {
+  for (const r of ROUTES) {
+    const { start, end } = getWindow(r.day);
+    if (nowMs >= start && nowMs < end) return r.day;
+  }
+  return null;
+}
+
+function buildEmbed(route, state) {
+  const { start, end } = getWindow(route.day);
+  const st = new Date(start);
+  const en = new Date(end);
+
+  const timeText = `${st.getUTCDate()}.12. ${String(st.getUTCHours() + 1).padStart(2, '0')}:00 – ${en.getUTCDate()}.12. ${String(en.getUTCHours() + 1).padStart(2, '0')}:00`;
+
+  let description = "";
+  let imageUrl = "";
+  const color = 16731212;
+
+  if (state === "ACTIVE") {
+    const rewardParts = [];
+    if (route.gold > 0) rewardParts.push(`🥇 ${route.gold}`);
+    if (route.silver > 0) rewardParts.push(`🥈 ${route.silver}`);
+    const rewardStr = rewardParts.length ? rewardParts.join(' + ') : '—';
+
+    description =
+      `**Trasa je právě AKTIVNÍ!**\n\n` +
+      `**Start:** ${route.from}\n` +
+      `**Cíl:** ${route.to}\n` +
+      `**Délka:** ${route.distance}\n` +
+      `**Odměna:** ${rewardStr}\n` +
+      `**Čas:** ${timeText}\n\n` +
+      `Klikni na tlačítko níže a otevři si mapu trasy 👇`;
+    imageUrl = route.activeImage;
+  } else {
+    description =
+      `**Tato vánoční trasa už není dostupná.**\n` +
+      `Podívej se na další okénka adventního kalendáře!`;
+    imageUrl = route.expiredImage;
+  }
+
+  return {
+    title: `🎄 Adventní kalendář 2026 – Den #${route.day}`,
+    description,
+    url: route.mapUrl,
+    color,
+    footer: {
+      text: `LTR Adventní kalendář 2026 • Den ${route.day} z ${ROUTES.length}`,
+      icon_url: "https://message.style/cdn/images/95f08db2041f0316c4a860d6548f81f6895acdf01b4e3ecca8ba31ce5afb934e.png"
+    },
+    thumbnail: {
+      url: "https://message.style/cdn/images/95f08db2041f0316c4a860d6548f81f6895acdf01b4e3ecca8ba31ce5afb934e.png"
+    },
+    image: { url: imageUrl }
+  };
+}
+
+function buildButton(route) {
+  return [
+    new ActionRowBuilder().addComponents(
+      new ButtonBuilder()
+        .setLabel("Klikni pro mapu trasy")
+        .setStyle(ButtonStyle.Link)
+        .setURL(route.mapUrl)
+    )
+  ];
+}
+
+function normalizeLocation(raw) {
+  if (!raw) return '';
+  let s = String(raw).trim();
+  s = s.replace(/^<a?:[^>]+>\s*/, '');
+  s = s.replace(/^:[^:\s]+:\s*/, '');
+  s = s.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '');
+  s = s.replace(/^[^A-Za-zÀ-ž]+/, '');
+  return s.trim();
 }
 
 // ─────────────────────────────────────────────
-// DATABÁZE A PAMĚŤ
+// Normalizace měst + aliasy
 // ─────────────────────────────────────────────
-let usersDb = {};
-let systemDb = {
-    currentDay: 0, communityJobsToday: 0,
-    hhActiveUntil: 0, hhCountToday: 0, hhMessageId: null,
-    secretCity: "", secretCityRevealed: [], secretCityFoundBy: null, nextSecretCityResetUnix: 0,
-    secretCityGeneratedUnix: 0,
-    hunterDneDay: 0, hunterDneUserId: null, secretExplorerUserId: null, 
-    currentDailyRewardText: "", currentDailyGoal: 0,
-    eventClosedAnnounced: false, globalProcessedJobs: [], globalJobHashes: [], goalReachedAnnounced: false
-};
-
-function loadDatabases() {
-    try {
-        if (fs.existsSync(USERS_PATH)) {
-            usersDb = JSON.parse(fs.readFileSync(USERS_PATH, 'utf8'));
-            if (usersDb['null']) delete usersDb['null'];
-        }
-        if (fs.existsSync(SYSTEM_PATH)) {
-            const loadedSystem = JSON.parse(fs.readFileSync(SYSTEM_PATH, 'utf8'));
-            systemDb = { ...systemDb, ...loadedSystem };
-        }
-    } catch (error) {
-        console.error('❌ Chyba při načítání lokálních databází:', error);
-    }
-}
-
-const saveUsers = () => {
-    try {
-        fs.writeFileSync(USERS_PATH, JSON.stringify(usersDb, null, 2));
-    } catch (error) {
-        console.error('❌ Chyba při ukládání users_db.json:', error);
-    }
-};
-
-const saveSystem = () => {
-    try {
-        fs.writeFileSync(SYSTEM_PATH, JSON.stringify(systemDb, null, 2));
-    } catch (error) {
-        console.error('❌ Chyba při ukládání system_db.json:', error);
-    }
-};
-
-// ─────────────────────────────────────────────
-// NORMALIZACE TEXTU A SYNONYMA MĚST
-// ─────────────────────────────────────────────
-const normalizeStr = (str) => {
-    if (!str) return "";
-    return str
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-zA-Z0-9\s\-]/g, "")
-        .toLowerCase()
-        .trim()
-        .replace(/\s+/g, " ");
-};
-
 const CITY_SYNONYMS = {
-    'praha': ['prague', 'prag', 'praha'],
-    'brno': ['brno', 'brunn'],
-    'bratislava': ['bratislava', 'pressburg'],
-    'hamburk': ['hamburg', 'hamburk'],
-    'berlin': ['berlin'],
-    'bremy': ['bremen', 'bremy'],
-    'dortmund': ['dortmund'],
-    'drazdany': ['dresden', 'drazdany'],
-    'duisburg': ['duisburg'],
-    'dusseldorf': ['dusseldorf'],
-    'erfurt': ['erfurt'],
-    'frankfurt nad mohanem': ['frankfurt am main', 'frankfurt', 'frankfurt nad mohanem'],
-    'hannover': ['hannover', 'hanover'],
-    'kassel': ['kassel'],
-    'kiel': ['kiel'],
-    'kolin nad rynem': ['koln', 'cologne', 'kolin nad rynem', 'kolin'],
-    'lipsko': ['leipzig', 'lipsko'],
-    'magdeburg': ['magdeburg'],
-    'mannheim': ['mannheim'],
-    'mnichov': ['munchen', 'munich', 'mnichov'],
-    'norimberk': ['nurnberg', 'nuremberg', 'norimberk'],
-    'osnabruck': ['osnabruck'],
-    'rostock': ['rostock'],
-    'stuttgart': ['stuttgart'],
-    'viden': ['wien', 'vienna', 'viden', 'vide'],
-    'linec': ['linz', 'linec'],
-    'celovec': ['klagenfurt', 'celovec'],
-    'salcburk': ['salzburg', 'salcburk'],
-    'innsbruck': ['innsbruck'],
-    'styrsky hradec': ['graz', 'styrsky hradec'],
-    'stetin': ['szczecin', 'stettin', 'stetin', 'steti'],
-    'poznan': ['poznan', 'posen'],
-    'vratislav': ['wroclaw', 'breslau', 'vratislav'],
-    'londyn': ['london', 'londyn'],
-    'aberdeen': ['aberdeen'],
-    'birmingham': ['birmingham'],
-    'cambridge': ['cambridge'],
-    'cardiff': ['cardiff'],
-    'carlisle': ['carlisle'],
-    'dover': ['dover'],
-    'edinburgh': ['edinburgh'],
-    'felixstowe': ['felixstowe'],
-    'glasgow': ['glasgow'],
-    'grimsby': ['grimsby'],
-    'liverpool': ['liverpool'],
-    'manchester': ['manchester'],
-    'newcastle-upon-tyne': ['newcastle', 'newcastle-upon-tyne'],
-    'plymouth': ['plymouth'],
-    'sheffield': ['sheffield'],
-    'southampton': ['southampton'],
-    'swansea': ['swansea'],
-    'pariz': ['paris', 'pariz'],
-    'calais': ['calais'],
-    'dijon': ['dijon'],
-    'lille': ['lille'],
-    'lyon': ['lyon'],
-    'mety': ['metz', 'mety'],
-    'remes': ['reims', 'remes'],
-    'strasburk': ['strasbourg', 'strasburk'],
-    'benatky': ['venezia', 'venice', 'benatky'],
-    'milan': ['milano', 'milan'],
-    'turin': ['torino', 'turin'],
-    'verona': ['verona'],
-    'zeneva': ['geneva', 'genf', 'zeneva', 'geneve'],
-    'zurych': ['zurich', 'zurych', 'curych'],
-    'bern': ['bern'],
-    'lucemburk': ['luxembourg', 'luxemburg', 'lucemburk'],
-    'brusel': ['brussels', 'bruxelles', 'brussel', 'brusel'],
-    'lutych': ['liege', 'luttich', 'lutych'],
-    'amsterdam': ['amsterdam'],
-    'groningen': ['groningen'],
-    'rotterdam': ['rotterdam']
+  'praha': 'prague', 'prague': 'prague', 'prag': 'prague',
+  'berlin': 'berlin', 'berlín': 'berlin',
+  'amsterdam': 'amsterdam', 'amsterodam': 'amsterdam',
+  'paris': 'paris', 'pariz': 'paris',
+  'strasbourg': 'strasbourg', 'strasburg': 'strasbourg', 'strassburg': 'strasbourg', 'strasburk': 'strasbourg', 'štrasburk': 'strasbourg',
+  'cologne': 'cologne', 'kolin': 'cologne', 'kolín': 'cologne', 'koln': 'cologne', 'köln': 'cologne', 'koln am rhein': 'cologne', 'kolin nad rynem': 'cologne',
+  'lyon': 'lyon',
+  'milan': 'milan', 'milano': 'milan', 'milán': 'milan',
+  'ljubljana': 'ljubljana', 'lublana': 'ljubljana', 'lublaň': 'ljubljana', 'lublan': 'ljubljana',
+  'budapest': 'budapest', 'budapeste': 'budapest',
+  'truckersmp hq': 'truckersmp hq', 'tmp hq': 'truckersmp hq',
+  'brno': 'brno', 'brunn': 'brno',
+  'vienna': 'vienna', 'wien': 'vienna', 'vieden': 'vienna', 'viden': 'vienna',
+  'salzburg': 'salzburg', 'salcburk': 'salzburg',
+  'zurich': 'zurich', 'zuerich': 'zurich', 'zurych': 'zurich', 'curych': 'zurich',
+  'frankfurt': 'frankfurt', 'frankfurt am main': 'frankfurt', 'frankfurt nad mohanem': 'frankfurt',
+  'copenhagen': 'copenhagen', 'kobenhavn': 'copenhagen', 'kodan': 'copenhagen',
+  'duisburg': 'duisburg',
+  'calais': 'calais',
+  'london': 'london', 'londyn': 'london', 'londres': 'london',
+  'warsaw': 'warsaw', 'warszawa': 'warsaw', 'varsava': 'warsaw',
+  'bratislava': 'bratislava', 'pressburg': 'bratislava',
+  'hamburg': 'hamburg', 'hamburk': 'hamburg',
+  'munich': 'munich', 'munchen': 'munich', 'mnichov': 'munich',
+  'dresden': 'dresden', 'drazdany': 'dresden',
+  'leipzig': 'leipzig', 'lipsko': 'leipzig',
+  'linz': 'linz', 'linec': 'linz',
+  'szczecin': 'szczecin', 'stettin': 'szczecin', 'stetin': 'szczecin',
+  'poznan': 'poznan', 'posen': 'poznan',
+  'wroclaw': 'wroclaw', 'breslau': 'wroclaw', 'vratislav': 'wroclaw'
 };
 
-function getCityBase(cityRaw) {
-    let n = normalizeStr(cityRaw);
-    for (const [base, syns] of Object.entries(CITY_SYNONYMS)) {
-        if (syns.some(s => n.includes(normalizeStr(s)))) return base;
+function normalizeCityName(raw) {
+  if (!raw) return '';
+  let base = String(raw)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[øØ]/g, 'o')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+
+  if (!base) return '';
+  if (CITY_SYNONYMS[base]) return CITY_SYNONYMS[base];
+
+  for (const [key, canonical] of Object.entries(CITY_SYNONYMS)) {
+    let keyNorm = key
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[øØ]/g, 'o')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+    if (!keyNorm) continue;
+    if (base === keyNorm || base.endsWith(keyNorm) || (base.includes(keyNorm) && keyNorm.length >= 3)) {
+      return canonical;
     }
-    return n;
+  }
+  return base;
+}
+
+function cityMatches(tbValue, expected) {
+  const a = normalizeCityName(tbValue);
+  const b = normalizeCityName(expected);
+  if (!a || !b) return false;
+  return a === b;
 }
 
 // ─────────────────────────────────────────────
-// ZÍSKÁNÍ UŽIVATELE A HISTORIE ZPRÁV
+// UNIVERZÁLNÍ EXTRAKCE ZAKÁZKY (TRUCKSBOOK + TRUCKYAPP)
 // ─────────────────────────────────────────────
-function getUser(userId, tbName = null) {
-    if (!usersDb[userId]) {
-        usersDb[userId] = {
-            id: userId,
-            tbName: tbName || "Neznámý",
-            xp: 0,
-            km: 0,
-            eventJobs: 0,
-            processedJobs: [],
-            recentJobHashes: [],
-            completedRoutesDays: [],
-            completedQuests: 0,
-            uniqueQuestsCompleted: [],
-            currentQuestId: getRandomQuestId(),
-            questProgress: 0,
-            lastQuestSkip: 0
-        };
-    }
+function extractJobDataFromEmbed(embed) {
+  if (!embed) return null;
 
-    const u = usersDb[userId];
-    if (!u.recentJobHashes) u.recentJobHashes = [];
-    if (!u.completedRoutesDays) u.completedRoutesDays = [];
-    if (!u.uniqueQuestsCompleted) u.uniqueQuestsCompleted = [];
-    if (u.completedQuests === undefined || u.completedQuests === null) u.completedQuests = 0;
-    if (u.currentQuestId === undefined || u.currentQuestId === null || u.currentQuestId >= QUESTS.length) {
-        u.currentQuestId = getRandomQuestId();
-    }
-    if (u.questProgress === undefined || u.questProgress === null) u.questProgress = 0;
-    if (u.lastQuestSkip === undefined || u.lastQuestSkip === null) u.lastQuestSkip = 0;
-    if (!u.processedJobs) u.processedJobs = [];
+  // 1) Řidič (TB používá author.name, TruckyApp author.name / title / pole Řidič)
+  let driver = embed.author?.name ? String(embed.author.name).trim() : null;
+  if (!driver && embed.fields?.length > 0) {
+    const driverField = embed.fields.find(f =>
+      f.name && typeof f.name === 'string' &&
+      /(řidič|ridic|driver)/i.test(f.name)
+    );
+    if (driverField?.value) driver = String(driverField.value).trim();
+  }
+  if (!driver && embed.title) {
+    driver = String(embed.title).replace(/#\d+/g, '').trim();
+  }
+  if (!driver) return null;
 
-    return u;
+  // 2) Odkud / Kam z polí
+  const fromField = embed.fields?.find(f => f.name && /(odkud|from|source|start)/i.test(f.name));
+  const toField   = embed.fields?.find(f => f.name && /(kam|to|destination|end)/i.test(f.name));
+
+  let rawOrigin = fromField?.value ? normalizeLocation(fromField.value) : '';
+  let rawDest   = toField?.value   ? normalizeLocation(toField.value)   : '';
+
+  const allText = [
+    embed.description,
+    ...(embed.fields?.map(f => `${f.name}\n${f.value}`) || [])
+  ].filter(Boolean).join('\n');
+
+  // Fallback pro TruckyApp (pokud jsou města v description pod Odkud/From)
+  if (!rawOrigin) {
+    const m = allText.match(/(?:Odkud|From|Source)\s*[:\n]\s*(?:[\u{1F1E6}-\u{1F1FF}]{2}\s*)?(.+?)(?:\r?\n|$)/iu);
+    if (m) rawOrigin = normalizeLocation(m[1]);
+  }
+  if (!rawDest) {
+    const m = allText.match(/(?:Kam|To|Destination)\s*[:\n]\s*(?:[\u{1F1E6}-\u{1F1FF}]{2}\s*)?(.+?)(?:\r?\n|$)/iu);
+    if (m) rawDest = normalizeLocation(m[1]);
+  }
+
+  if (!rawOrigin || !rawDest) return null;
+
+  // 3) Vzdálenost (km / mi)
+  let km = null;
+  const kmMatch =
+    allText.match(/(?:Uznaná vzdálenost|Uznana vzdalenost|Distance|Driven Distance|Vzdálenost|Vzdialenosť|Trajet|Strecke|Przejechany dystans)\s*[:\n]?\s*([\d\s.,]+)\s*(km|mi)/im) ||
+    allText.match(/(?:^|\s)([\d\s.,]{2,8})\s*(km|mi)(?:\s|$)/i);
+
+  if (kmMatch) {
+    const parsed = Number(kmMatch[1].replace(/\s+/g, '').replace(',', '.'));
+    if (!Number.isNaN(parsed) && parsed >= 0) {
+      km = kmMatch[2].toLowerCase().includes('mi') ? Math.round(parsed * 1.60934) : Math.round(parsed);
+    }
+  }
+
+  // 4) Volitelné ID zakázky (#12345)
+  const titleText = embed.title || '';
+  const jobIdMatch = titleText.match(/#(\d+)/) || allText.match(/#(\d+)/);
+  const jobId = jobIdMatch ? `job_${jobIdMatch[1]}` : null;
+
+  return {
+    driver,
+    rawOrigin,
+    rawDest,
+    km,
+    jobId
+  };
 }
 
-async function fetchAllEventMessages(targetChannel) {
-    let allMessages = [];
-    let lastId;
-    let keepFetching = true;
-
-    while (keepFetching) {
-        const options = { limit: 100 };
-        if (lastId) options.before = lastId;
-        
-        const fetched = await targetChannel.messages.fetch(options).catch(() => new Map());
-        if (fetched.size === 0) break;
-
-        for (const [id, msg] of fetched) {
-            if (msg.createdTimestamp < EVENT_START_DATE) {
-                keepFetching = false;
-            } else {
-                allMessages.push(msg);
-            }
-        }
-        lastId = fetched.last().id;
-    }
-    return allMessages.reverse();
+// ─────────────────────────────────────────────
+// ŽETONY, INVENTÁŘ A STATISTIKY (tokens.json)
+// ─────────────────────────────────────────────
+function loadTokens() {
+  try {
+    if (!fs.existsSync(TOKENS_PATH)) return {};
+    return JSON.parse(fs.readFileSync(TOKENS_PATH, 'utf8'));
+  } catch (err) {
+    console.error('Chyba při čtení tokens.json:', err);
+    return {};
+  }
 }
 
-// ─────────────────────────────────────────────
-// EXTRAKCE DAT ZAKÁZKY (UPRAVENO PRO TB I TRUCKY)
-// ─────────────────────────────────────────────
-function extractJobDataFromEmbed(e) {
-    const driver = e.author?.name || e.title || "Neznámý";
-    
-    const fromField = e.fields?.find(f => f.name?.toLowerCase()?.match(/(odkud|from|source|start)/));
-    const toField = e.fields?.find(f => f.name?.toLowerCase()?.match(/(kam|to|destination|end)/));
-    
-    let origin = fromField?.value ? fromField.value.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim() : "";
-    let dest = toField?.value ? toField.value.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim() : "";
-    
-    const allText = [
-        e.description,
-        ...(e.fields?.map(f => f.name + '\n' + f.value) || [])
-    ].filter(Boolean).join('\n');
-    
-    let km = 0;
-    const kmMatch = allText.match(/(?:Uznaná vzdálenost|Distance|Driven Distance|Vzdálenost|Vzdialenosť|Trajet|Strecke|Przejechany dystans):\s*([\d\s.,]+)\s*(km|mi)/im) ||
-                    allText.match(/(?:^|\s)([\d\s.,]{2,8})\s*(km|mi)(?:\s|$)/i);
-    
-    if (kmMatch) {
-        km = parseInt(kmMatch[1].replace(/[^\d]/g, ''), 10);
-        if (kmMatch[2] && kmMatch[2].toLowerCase().includes('mi')) km = Math.round(km * 1.60934);
-    }
-    
-    let cargo = "";
-    const cargoField = e.fields?.find(f => f.name?.toLowerCase()?.match(/(náklad|cargo)/));
-    if (cargoField) {
-        cargo = cargoField.value.split(/[\(\[\{]/)[0].trim();
-    } else {
-        const cargoMatch = allText.match(/(?:Náklad|Cargo):\s*(.+?)(?:\r?\n|$)/i);
-        if (cargoMatch) cargo = cargoMatch[1].split(/[\(\[\{]/)[0].trim();
-    }
-    
-    let truck = "";
-    const truckField = e.fields?.find(f => f.name?.toLowerCase()?.match(/(tahač|truck|vehicle)/));
-    if (truckField) {
-        truck = truckField.value.trim();
-    } else {
-        const truckMatch = allText.match(/(?:Tahač|Truck|Vehicle):\s*(.+?)(?:\r?\n|$)/i);
-        if (truckMatch) truck = truckMatch[1].trim();
-    }
-    
-    if (!origin) {
-        // ZDE BOHUŽEL CHYBĚLO PÍSMENO "u" NA KONCI REGEXU! Přidáno -> /iu
-        const odkudMatch = allText.match(/(?:Odkud|From|Source)\s*\n\s*(?:[\u{1F1E6}-\u{1F1FF}]{2}\s*)?(.+?)(?:\r?\n|$)/iu);
-        if (odkudMatch) origin = odkudMatch[1].trim();
-    }
-    if (!dest) {
-        // ZDE BOHUŽEL CHYBĚLO PÍSMENO "u" NA KONCI REGEXU! Přidáno -> /iu
-        const kamMatch = allText.match(/(?:Kam|To|Destination)\s*\n\s*(?:[\u{1F1E6}-\u{1F1FF}]{2}\s*)?(.+?)(?:\r?\n|$)/iu);
-        if (kamMatch) dest = kamMatch[1].trim();
-    }
-    
-    if (km < 50 || !origin || !dest) {
-        return null;
-    }
-    
-    return {
-        km,
-        origin: normalizeStr(origin),
-        dest: normalizeStr(dest),
-        cargo: normalizeStr(cargo || "neznámé"),
-        truck: normalizeStr(truck || "neznámé"),
-        rawOrigin: origin.trim(),
-        rawDest: dest.trim(),
-        rawCargo: cargo || "neznámé",
-        rawTruck: truck || "neznámé",
-        driver
+function saveTokens(tokensObj) {
+  try {
+    fs.writeFileSync(TOKENS_PATH, JSON.stringify(tokensObj, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Chyba při zápisu tokens.json:', err);
+  }
+}
+
+let tokens = loadTokens();
+
+function ensureUserFields(entry) {
+  if (!entry.stats) entry.stats = { totalJobs: 0, totalKm: 0, routes: {} };
+  if (!entry.boosts) {
+    entry.boosts = { winterTiresUntil: 0, lateSleigh: 0, clover: 0, talisman: 0 };
+  }
+}
+
+function ensureTbEntry(tbName) {
+  const existingKey = findExistingTbKey(tbName);
+  const key = existingKey || tbName;
+  if (!tokens[key]) {
+    tokens[key] = {
+      tbName: key,
+      discordId: null,
+      silver: 0,
+      gold: 0,
+      stats: { totalJobs: 0, totalKm: 0, routes: {} },
+      boosts: { winterTiresUntil: 0, lateSleigh: 0, clover: 0, talisman: 0 }
     };
+  } else {
+    ensureUserFields(tokens[key]);
+  }
+  return tokens[key];
+}
+
+function findExistingTbKey(tbNickInput) {
+  if (!tbNickInput) return null;
+  const target = tbNickInput.trim().toLowerCase();
+  for (const key of Object.keys(tokens)) {
+    if (key.trim().toLowerCase() === target) return key;
+  }
+  return null;
+}
+
+function getPrimaryTbForDiscordUser(discordId) {
+  const match = Object.entries(tokens).find(([, data]) => data.discordId === discordId);
+  if (!match) return null;
+  ensureUserFields(match[1]);
+  return { tbName: match[0], entry: match[1] };
+}
+
+function addTokens(tbName, silver, gold) {
+  if (!tbName) return;
+  const entry = ensureTbEntry(tbName);
+  entry.silver = Math.max(0, entry.silver + silver);
+  entry.gold = Math.max(0, entry.gold + gold);
+  saveTokens(tokens);
+}
+
+function getTokensForDiscordUser(discordId) {
+  let totalSilver = 0, totalGold = 0, totalJobs = 0, totalKm = 0;
+  const details = [];
+
+  for (const [tbName, data] of Object.entries(tokens)) {
+    if (data.discordId === discordId) {
+      ensureUserFields(data);
+      totalSilver += data.silver;
+      totalGold += data.gold;
+      totalJobs += data.stats.totalJobs || 0;
+      totalKm += data.stats.totalKm || 0;
+      details.push({ tbName, silver: data.silver, gold: data.gold, boosts: data.boosts });
+    }
+  }
+  return { totalSilver, totalGold, details, totalJobs, totalKm };
+}
+
+function getFavoriteRouteForDiscordUser(discordId) {
+  let bestRoute = null, bestJobs = 0;
+  for (const [, data] of Object.entries(tokens)) {
+    if (data.discordId !== discordId || !data.stats?.routes) continue;
+    for (const [routeKey, rStats] of Object.entries(data.stats.routes)) {
+      if ((rStats.jobs || 0) > bestJobs) {
+        bestJobs = rStats.jobs;
+        bestRoute = routeKey;
+      }
+    }
+  }
+  return { routeKey: bestRoute, jobs: bestJobs };
+}
+
+function buildRouteKey(from, to) {
+  return `${normalizeCityName(from) || from} -> ${normalizeCityName(to) || to}`;
+}
+
+function capitalizeCity(name) {
+  return name ? name.charAt(0).toUpperCase() + name.slice(1) : "";
+}
+
+function formatRouteKey(key) {
+  if (!key) return "";
+  const [from, to] = key.split("->").map(p => p.trim());
+  return `${capitalizeCity(from)} → ${capitalizeCity(to)}`;
+}
+
+function recordJobStats(tbName, from, to, extractedKm) {
+  const entry = ensureTbEntry(tbName);
+  const stats = entry.stats;
+  const routeKey = buildRouteKey(from, to);
+
+  let km = extractedKm;
+  if (km == null) {
+    const routeDef = ROUTES.find(r =>
+      (cityMatches(from, r.from) && cityMatches(to, r.to)) ||
+      (cityMatches(from, r.to) && cityMatches(to, r.from))
+    );
+    if (routeDef?.distance) {
+      const m = String(routeDef.distance).match(/(\d[\d\s]*)/);
+      if (m) km = Number(m[1].replace(/\s+/g, ''));
+    }
+  }
+  if (!Number.isFinite(km)) km = 0;
+
+  stats.totalJobs += 1;
+  stats.totalKm += km;
+  if (!stats.routes[routeKey]) stats.routes[routeKey] = { jobs: 0, totalKm: 0 };
+  stats.routes[routeKey].jobs += 1;
+  stats.routes[routeKey].totalKm += km;
 }
 
 // ─────────────────────────────────────────────
-// ZPRACOVÁNÍ ZAKÁZKY
+// AUTO-LINK TB/TRUCKY nicku na Discord
 // ─────────────────────────────────────────────
-async function processJobMessage(m, isBulk = false) {
-    const messageTime = m.createdTimestamp;
-
-    if (!isDevMode && messageTime < EVENT_START_DATE) return { status: 'ignored_old' };
-    if (!isDevMode && Date.now() > EVENT_END_DATE) return { status: 'event_ended' };
-    if (!m.embeds || !m.embeds.length) return { status: 'ignored' };
-
-    const e = m.embeds[0];
-    const jobData = extractJobDataFromEmbed(e);
-    
-    if (!jobData) return { status: 'ignored_no_data' };
-    
-    const driver = jobData.driver;
-    const driverNorm = normalizeStr(driver);
-    const titleText = e.title || "";
-    const allText = [e.description, ...(e.fields?.map(f => f.name + '\n' + f.value) || [])].join('\n');
-    
-    const jobIdMatch = titleText.match(/#(\d+)/) || allText.match(/#(\d+)/);
-    const jobId = jobIdMatch ? `job_${jobIdMatch[1]}` : `msg_${m.id}`;
-    
-    const jobHash = jobIdMatch ? `hash_${jobIdMatch[1]}` : `${driverNorm}_${jobData.cargo}_${jobData.dest}_${jobData.origin}_${jobData.km}`;
-
-    if (!systemDb.globalProcessedJobs) systemDb.globalProcessedJobs = [];
-    if (!systemDb.globalJobHashes) systemDb.globalJobHashes = [];
-
-    if (systemDb.globalProcessedJobs.includes(jobId)) return { status: 'duplicate_global_job_id' };
-    if (systemDb.globalJobHashes.includes(jobHash)) return { status: 'duplicate_global_job_hash' };
-
-    let userKey = null;
-    for (const [key, user] of Object.entries(usersDb)) {
-        if (key.startsWith('UNLINKED_')) continue;
-        const dbNick = normalizeStr(user.tbName);
-        if (dbNick === driverNorm) { userKey = key; break; }
-        if (dbNick.includes(driverNorm) || driverNorm.includes(dbNick)) { if (!userKey) userKey = key; }
-    }
-    if (!userKey && m.guild && !isBulk) {
-        try {
-            const members = await m.guild.members.fetch();
-            const foundMember = members.find(member => {
-                const dn = normalizeStr(member.displayName), un = normalizeStr(member.user.username);
-                return dn.includes(driverNorm) || un.includes(driverNorm) || driverNorm.includes(dn) || driverNorm.includes(un);
-            });
-            if (foundMember) userKey = foundMember.id;
-        } catch (e) {}
-    }
-    if (!userKey) userKey = 'UNLINKED_' + driverNorm.replace(/\s+/g, '_');
-    const u = getUser(userKey, driver);
-
-    if (u.processedJobs && u.processedJobs.includes(jobId)) return { status: 'duplicate_local_job_id' };
-    if (u.recentJobHashes && u.recentJobHashes.includes(jobHash)) return { status: 'duplicate_local_job_hash' };
-
-    let isEventRoute = false, earnedXP = 50, isHappyHourJob = false, secretCityFound = false, isNewHunterDne = false, questCompleted = false, earnedQuestXP = 0;
-
-    const cityGenTime = systemDb.secretCityGeneratedUnix || (systemDb.nextSecretCityResetUnix - (14 * 3600));
-    if (systemDb.secretCity && !systemDb.secretCityFoundBy && 
-       getCityBase(jobData.rawDest) === getCityBase(systemDb.secretCity) && 
-       jobData.km >= 500 &&
-       (messageTime / 1000) >= cityGenTime) {
-        secretCityFound = true; earnedXP += 1000;
-        if (!userKey.startsWith('UNLINKED_')) { systemDb.secretCityFoundBy = userKey; saveSystem(); if(!isBulk) announceSecretCityWordle(); }
-    }
-
-    let jobDay = 0;
-    if (messageTime >= EVENT_START_DATE) {
-        jobDay = Math.floor((messageTime - EVENT_START_DATE) / (24 * 60 * 60 * 1000)) + 1;
-    } else if (isDevMode) {
-        jobDay = systemDb.currentDay || 1;
-    }
-
-    if (jobDay > 0 && jobDay <= ROUTES.length) {
-        const dailyRoute = ROUTES[jobDay - 1];
-        const isStart = getCityBase(jobData.rawOrigin) === getCityBase(dailyRoute.start);
-        const isDest = getCityBase(jobData.rawDest) === getCityBase(dailyRoute.end);
-        const isCargo = dailyRoute.cargos.map(normalizeStr).some(c => jobData.cargo.includes(c) || c.includes(jobData.cargo));
-        
-        if (isStart && isDest && isCargo) {
-            isEventRoute = true; earnedXP = 100; u.eventJobs++; 
-            if (jobDay === systemDb.currentDay) {
-                systemDb.communityJobsToday++;
-            }
-            if (!u.completedRoutesDays.includes(jobDay)) u.completedRoutesDays.push(jobDay);
-            if (systemDb.hunterDneDay !== jobDay && !userKey.startsWith('UNLINKED_')) {
-                isNewHunterDne = true; systemDb.hunterDneDay = jobDay; systemDb.hunterDneUserId = userKey;
-            }
-            saveSystem();
-        }
-    }
-
-    if (isEventRoute && Date.now() < systemDb.hhActiveUntil) { isHappyHourJob = true; earnedXP = Math.floor(earnedXP * 1.5); }
-
-    u.xp += earnedXP; u.km += jobData.km;
-    u.processedJobs.push(jobId); u.recentJobHashes.push(jobHash);
-    systemDb.globalProcessedJobs.push(jobId); systemDb.globalJobHashes.push(jobHash);
-    
-    if (u.processedJobs.length > 1000) u.processedJobs = u.processedJobs.slice(-800);
-    if (u.recentJobHashes.length > 1000) u.recentJobHashes = u.recentJobHashes.slice(-800);
-    if (systemDb.globalProcessedJobs.length > 50000) systemDb.globalProcessedJobs = systemDb.globalProcessedJobs.slice(-40000);
-    if (systemDb.globalJobHashes.length > 50000) systemDb.globalJobHashes = systemDb.globalJobHashes.slice(-40000);
-
-    const q = QUESTS.find(quest => quest.id === u.currentQuestId);
-    if (q) {
-        let prog = 0;
-        switch (q.type) {
-            case "km": prog = jobData.km; break;
-            case "jobs": if (isEventRoute) prog = 1; break;
-            case "city": if (getCityBase(jobData.rawDest) === getCityBase(q.target)) prog = 1; break;
-            case "truck": if (jobData.truck.includes(normalizeStr(q.target))) prog = 1; break;
-            case "long_jobs": if (jobData.km >= q.targetKm) prog = 1; break;
-        }
-        if (prog > 0) {
-            u.questProgress = (u.questProgress || 0) + prog;
-            if (u.questProgress >= (q.targetCount || q.targetKm || q.target)) {
-                u.xp += q.reward; earnedQuestXP = q.reward; u.completedQuests++;
-                if (!u.uniqueQuestsCompleted.includes(u.currentQuestId)) {
-                    u.uniqueQuestsCompleted.push(u.currentQuestId);
-                }
-                u.questProgress = 0; u.currentQuestId = getRandomQuestId(); questCompleted = true;
-            }
-        }
-    }
-
-    saveUsers();
-    
-    if (!userKey.startsWith('UNLINKED_') && !isBulk) {
-        await checkMilestoneRoles(userKey);
-    }
-    
-    return { status: 'added', jobData, isEventRoute, questCompleted, earnedXP, earnedQuestXP, driver, userKey, secretCityFound, isHappyHourJob, isNewHunterDne };
+function normalizeNameForMatch(name) {
+  if (!name) return '';
+  return String(name)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '')
+    .trim();
 }
 
-// ─────────────────────────────────────────────
-// AUTO REPROCESS ZAKÁZEK
-// ─────────────────────────────────────────────
-async function autoReprocessJobs() {
-    try {
-        for (const chId of [CH_JOBS_1, CH_JOBS_2]) {
-            const ch = await client.channels.fetch(chId).catch(() => null);
-            if (!ch) continue;
-            const msgs = await ch.messages.fetch({ limit: 50 }).catch(() => new Map());
-            
-            for (const [_, msg] of msgs) {
-                if (msg.embeds.length > 0 && msg.createdTimestamp >= EVENT_START_DATE) {
-                    const res = await processJobMessage(msg);
-                    if (res.status === 'added' && !res.userKey.startsWith('UNLINKED_')) {
-                        const logCh = await client.channels.fetch(CH_LOG).catch(() => null);
-                        if (logCh) {
-                            let logMsg = `🔄 **AUTO-RECOVERY:** Bot zpětně zaznamenal přehlédnutou zakázku od **${res.driver}** (${res.jobData.km} km).`;
-                            if (res.isEventRoute) logMsg += ` 🎯 Eventová trasa (+100 XP).`;
-                            else logMsg += ` 🚚 Normální trasa (+50 XP).`;
-                            logMsg += ` Získal/a **+${res.earnedXP} XP**.`;
-                            logCh.send(logMsg).catch(() => {});
-                        }
+async function tryAutoLinkTbToDiscord(tbName) {
+  if (!GUILD_ID || !tbName) return;
+  const entry = ensureTbEntry(tbName);
+  if (entry.discordId) return;
 
-                        if (res.secretCityFound) {
-                            await transferRole(GUILD_ID, ROLE_SECRET_EXPLORER, res.userKey);
-                        }
-                        if (res.isNewHunterDne) {
-                            await transferRole(GUILD_ID, ROLE_HUNTER_DNE, res.userKey);
-                        }
-                    }
-                }
-            }
-        }
-    } catch (e) {
-        console.error("❌ Chyba při automatické analýze zakázek:", e);
-    }
-}
+  const targetNorm = normalizeNameForMatch(entry.tbName);
+  if (!targetNorm || targetNorm.length < 3) return;
 
-// ─────────────────────────────────────────────
-// ČIŠTĚNÍ HAPPY HOUR ZPRÁV
-// ─────────────────────────────────────────────
-async function sweepHappyHourMessages() {
-    try {
-        const ch = await client.channels.fetch(CH_ROUTES).catch(() => null);
-        if (!ch) return;
-        const msgs = await ch.messages.fetch({ limit: 20 });
-        for (const [id, msg] of msgs) {
-            if (msg.author.id === client.user.id && msg.content.includes("HAPPY HOUR PRÁVĚ ZAČALA")) {
-                await msg.delete().catch(() => null);
-            }
-        }
-    } catch (e) {}
-}
-
-// ─────────────────────────────────────────────
-// MECHANIKA TRAS A PROGRESS BARU
-// ─────────────────────────────────────────────
-async function announceDailyRoute(day) {
-    if (day > 8) return;
-    const route = ROUTES[day - 1];
-
-    if (!systemDb.currentDailyRewardText || !systemDb.currentDailyGoal) {
-        const dailyGoal = getRandomDailyGoal();
-        systemDb.currentDailyGoal = dailyGoal.goal;
-        systemDb.currentDailyRewardText = dailyGoal.reward;
-        saveSystem();
-    }
-
-    route.goal = systemDb.currentDailyGoal;
-
-    const embed = new EmbedBuilder()
-        .setTitle(`🚚 EVENT DEN ${day}/8: Nová trasa vyhlášena!`)
-        .setDescription(`${route.desc}\n\n📍 **Odkud:** ${route.start}\n🏁 **Kam:** ${route.end}\n📦 **Povolené náklady:** ${route.displayCargo}\n\n---\n🎯 **Komunitní cíl:** Doručit **${route.goal}** zakázek\n🎁 **Odměna:** ${systemDb.currentDailyRewardText}\n🏹 **Bonus:** Kdo doručí jako první, získá roli **HUNTER DNE**!`)
-        .setImage(route.img)
-        .setColor(EVENT_COLOR);
-
-    const annCh = await client.channels.fetch(CH_ROUTES).catch(() => null);
-    if (annCh) {
-        const msgs = await annCh.messages.fetch({ limit: 30 });
-        
-        let existingMsg = null;
-        for (const [id, msg] of msgs) {
-            if (msg.author.id === client.user.id && msg.embeds[0]?.title?.includes("EVENT DEN")) {
-                const match = msg.embeds[0].title.match(/DEN (\d+)/);
-                if (match) {
-                    const msgDay = parseInt(match[1]);
-                    if (msgDay === day) existingMsg = msg;
-                    else await msg.delete().catch(() => null);
-                }
-            }
-        }
-
-        if (existingMsg) {
-            await existingMsg.edit({ embeds: [embed] }).catch(() => null);
-        } else {
-            await annCh.send({ content: "@everyone 🚨 **Nová eventová trasa vyhlášena!** 🚨", embeds: [embed] });
-        }
-        
-        updateCommunityProgressBar(false);
-    }
-}
-
-async function updateCommunityProgressBar(forceNew = false) {
-    if (systemDb.currentDay === 0 || systemDb.currentDay > 8) return;
-    
-    const targetGoal = systemDb.currentDailyGoal || ROUTES[systemDb.currentDay - 1].goal;
-    
-    const realPercent = Math.floor((systemDb.communityJobsToday / targetGoal) * 100) || 0;
-    const cappedPercent = Math.max(0, Math.min(100, realPercent));
-    const imageIndex = Math.floor(cappedPercent / 5);
-    const imgUrl = (PROGRESS_BAR_IMAGES[imageIndex] || PROGRESS_BAR_IMAGES[0]) + "?v=" + Date.now();
-
-    const annCh = await client.channels.fetch(CH_DAILY_GOAL).catch(() => null);
-    if (!annCh) return;
-
-    const embed = new EmbedBuilder()
-        .setTitle(`📊 Komunitní Gól - Den ${systemDb.currentDay}`)
-        .setDescription(`**Stav:** ${systemDb.communityJobsToday} / ${targetGoal} zakázek (${realPercent}%)\n**Dnešní drop šance:** ${systemDb.currentDailyRewardText || "Zatím neurčeno"}\n\n*(Aktualizuje se každých 5 minut)*`)
-        .setImage(imgUrl)
-        .setColor(EVENT_COLOR);
-
-    if (systemDb.communityJobsToday >= targetGoal && !systemDb.goalReachedAnnounced) {
-        systemDb.goalReachedAnnounced = true;
-        
-        if (!systemDb.currentDailyRewardText || !systemDb.currentDailyGoal) {
-            const dailyGoal = getRandomDailyGoal();
-            systemDb.currentDailyGoal = dailyGoal.goal;
-            systemDb.currentDailyRewardText = dailyGoal.reward;
-        }
-        saveSystem();
-        
-        annCh.send(`🎉 **CÍL SPLNĚN!** Dokázali jste to! Zítra vylosujeme, kdo získá **${systemDb.currentDailyRewardText}**!`).catch(() => {});
-        
-        const eligibleUsers = Object.values(usersDb).filter(u => 
-            !u.id.startsWith("UNLINKED_") && 
-            u.completedRoutesDays && 
-            u.completedRoutesDays.includes(systemDb.currentDay)
-        );
-
-        let drawMsg = `🎲 **LOSOVÁNÍ - DEN ${systemDb.currentDay}** 🎲\nKomunitní cíl byl právě splněn! Zde je seznam hráčů, kteří dnes odjeli alespoň 1 eventovou trasu a mají nárok na dnešní odměnu (**${systemDb.currentDailyRewardText}**):\n\n`;
-        
-        if (eligibleUsers.length === 0) {
-            drawMsg += "Nikdo (tohle by se nemělo stát).";
-        } else {
-            eligibleUsers.forEach((u, idx) => {
-                drawMsg += `${idx + 1}. **${u.tbName}**\n`;
-            });
-        }
-
-        const drawCh = await client.channels.fetch(CH_DRAW).catch(() => null);
-        if (drawCh) {
-            const chunks = drawMsg.match(/[\s\S]{1,1900}/g) || [];
-            for (const chunk of chunks) {
-                await drawCh.send(chunk).catch(() => {});
-            }
-        }
-
-        const backupCh = await client.channels.fetch(CH_BACKUP).catch(() => null);
-        if (backupCh) {
-            backupCh.send(`🏆 **INFO PRO VEDENÍ:** Komunita právě dosáhla dnešního cíle (${targetGoal} zakázek). Seznam do slosování byl odeslán do určeného kanálu.`).catch(() => {});
-        }
-    }
-
-    try {
-        const msgs = await annCh.messages.fetch({ limit: 50 });
-        
-        for (const [id, msg] of msgs) {
-            if (msg.author.id === client.user.id && msg.embeds[0]?.title?.includes("Komunitní Gól - Den")) {
-                const title = msg.embeds[0].title;
-                const match = title.match(/Den (\d+)/);
-                if (match) {
-                    const d = parseInt(match[1]);
-                    if (d !== systemDb.currentDay) {
-                        const desc = msg.embeds[0].description || "";
-                        if (!desc.includes("(100%)") && !desc.includes("100 %") && !msg.content.includes("CÍL SPLNĚN")) {
-                            await msg.delete().catch(() => null);
-                        }
-                    }
-                }
-            }
-        }
-
-        const botMsg = msgs.find(m => m.author.id === client.user.id && m.embeds[0]?.title?.includes(`Komunitní Gól - Den ${systemDb.currentDay}`));
-        
-        if (forceNew && !botMsg) {
-            await annCh.send({ embeds: [embed] });
-            return;
-        }
-
-        if (botMsg) await botMsg.edit({ embeds: [embed] });
-        else await annCh.send({ embeds: [embed] });
-    } catch (e) {}
-}
-
-// ─────────────────────────────────────────────
-// TAJNÉ MĚSTO
-// ─────────────────────────────────────────────
-function getNextSecretCityResetUnix() {
-    const now = new Date();
-    const czTimeStr = now.toLocaleString("en-US", {timeZone: "Europe/Prague"});
-    const czTime = new Date(czTimeStr);
-    const nextResetCz = new Date(czTime.getTime());
-
-    if (czTime.getHours() >= 19) {
-        nextResetCz.setDate(nextResetCz.getDate() + 1);
-        nextResetCz.setHours(7, 0, 0, 0);
-    } else if (czTime.getHours() >= 7) {
-        nextResetCz.setHours(19, 0, 0, 0);
-    } else {
-        nextResetCz.setHours(7, 0, 0, 0);
-    }
-
-    const msUntilReset = nextResetCz.getTime() - czTime.getTime();
-    return Math.floor((now.getTime() + msUntilReset) / 1000);
-}
-
-async function transferRole(guildId, roleId, newUserId) {
-    try {
-        const guild = await client.guilds.fetch(guildId);
-        const role = await guild.roles.fetch(roleId);
-        if (!role) return;
-
-        await guild.members.fetch(); 
-
-        for (const [memberId, member] of role.members) {
-            if (memberId !== newUserId) {
-                await member.roles.remove(roleId).catch(() => null);
-            }
-        }
-
-        if (newUserId) {
-            const newMember = await guild.members.fetch(newUserId).catch(() => null);
-            if (newMember) await newMember.roles.add(roleId).catch(() => null);
-        }
-    } catch (e) {
-        console.error("Chyba při updatu role:", e);
-    }
-}
-
-function startNewSecretCity() {
-    const randomCity = SECRET_CITIES_LIST[Math.floor(Math.random() * SECRET_CITIES_LIST.length)];
-    systemDb.secretCity = randomCity;
-    systemDb.secretCityRevealed = new Array(randomCity.length).fill(false);
-    systemDb.secretCityGeneratedUnix = Math.floor(Date.now() / 1000);
-
-    const validIndices = [];
-    for (let i = 0; i < randomCity.length; i++) {
-        if (randomCity[i] !== ' ') validIndices.push(i);
-    }
-    if (validIndices.length > 0) {
-        const startIdx = validIndices[Math.floor(Math.random() * validIndices.length)];
-        systemDb.secretCityRevealed[startIdx] = true;
-    }
-
-    systemDb.secretCityFoundBy = null;
-    systemDb.nextSecretCityResetUnix = getNextSecretCityResetUnix();
-    saveSystem();
-    announceSecretCityWordle();
-}
-
-function revealNextLetter() {
-    if (!systemDb.secretCity || systemDb.secretCityFoundBy) return;
-    const unrevealedIndices = [];
-    systemDb.secretCityRevealed.forEach((isRevealed, idx) => {
-        if (!isRevealed && systemDb.secretCity[idx] !== ' ') unrevealedIndices.push(idx);
+  try {
+    const guild = await client.guilds.fetch(GUILD_ID);
+    await guild.members.fetch();
+    const matches = guild.members.cache.filter(member => {
+      const names = [normalizeNameForMatch(member.displayName), normalizeNameForMatch(member.user.username)];
+      return names.some(n => n === targetNorm || n.endsWith(targetNorm) || (n.includes(targetNorm) && targetNorm.length >= 4));
     });
-    if (unrevealedIndices.length > 0) {
-        const randomIdx = unrevealedIndices[Math.floor(Math.random() * unrevealedIndices.length)];
-        systemDb.secretCityRevealed[randomIdx] = true;
-        saveSystem();
-        announceSecretCityWordle();
+
+    if (matches.size === 1) {
+      const member = matches.first();
+      entry.discordId = member.id;
+      saveTokens(tokens);
+      console.log(`🤝 AUTO-LINK: "${entry.tbName}" -> ${member.user.tag}`);
+      await tryAssignGoldRoleForTb(entry.tbName);
     }
-}
-
-async function announceSecretCityWordle() {
-    const ch = await client.channels.fetch(CH_SECRET_CITY).catch(() => null);
-    if (!ch) return;
-
-    const resetUnix = systemDb.nextSecretCityResetUnix || getNextSecretCityResetUnix();
-
-    if (systemDb.secretCityFoundBy) {
-        const embed = new EmbedBuilder()
-            .setTitle("🕵️‍♂️ Tajné Město bylo odhaleno!")
-            .setDescription(`Gratulujeme! <@${systemDb.secretCityFoundBy}> rozluštil/a záhadu a dovezl/a náklad do města **${systemDb.secretCity}**! Získává bonus 1000 XP a titul **Secret Explorer**.\n\n⏳ Další město se objeví **<t:${resetUnix}:R>** (<t:${resetUnix}:t>).`)
-            .setColor(0x00FF00);
-
-        try {
-            const msgs = await ch.messages.fetch({ limit: 10 });
-            const oldBotMsg = msgs.find(m => m.author.id === client.user.id && (m.embeds[0]?.title?.includes("Najdi Tajné Město") || m.embeds[0]?.title?.includes("Tajné Město bylo odhaleno")));
-            if (oldBotMsg) await oldBotMsg.edit({ embeds: [embed] });
-            else await ch.send({ embeds: [embed] });
-        } catch (e) {}
-        return;
-    }
-
-    let displayStr = "";
-    for (let i = 0; i < systemDb.secretCity.length; i++) {
-        if (systemDb.secretCity[i] === ' ') displayStr += "   ";
-        else if (systemDb.secretCityRevealed[i]) displayStr += `**${systemDb.secretCity[i].toUpperCase()}** `;
-        else displayStr += "\\_ ";
-    }
-
-    const embed = new EmbedBuilder()
-        .setTitle("🕵️‍♂️ Najdi Tajné Město (Wordle)!")
-        .setDescription(`Doruč libovolný náklad (delší než 500 km) do tohoto města jako první a získej obří bonus **1000 XP** a titul **Secret Explorer**!\n\n⏳ **Čas do změny města:** <t:${resetUnix}:R> (<t:${resetUnix}:t>)\n💡 Nápověda se odkrývá každé 3 hodiny.\n\nMěsto: ${displayStr}`)
-        .setColor(0x8A2BE2);
-
-    try {
-        const msgs = await ch.messages.fetch({ limit: 10 });
-        const oldBotMsg = msgs.find(m => m.author.id === client.user.id && (m.embeds[0]?.title?.includes("Najdi Tajné Město") || m.embeds[0]?.title?.includes("Tajné Město bylo odhaleno")));
-        if (oldBotMsg) await oldBotMsg.edit({ embeds: [embed] });
-        else await ch.send({ embeds: [embed] });
-    } catch (e) {}
+  } catch (err) {
+    console.warn(`AUTO-LINK chyba (${tbName}):`, err.message);
+  }
 }
 
 // ─────────────────────────────────────────────
-// ROLE SYSTÉM
+// OCHRANA PROTI DUPLIKÁTŮM (TB + TRUCKYAPP)
 // ─────────────────────────────────────────────
-async function checkMilestoneRoles(userId) {
-    try {
-        const u = usersDb[userId];
-        if (!u) return;
-        const guild = await client.guilds.fetch(GUILD_ID);
-        const member = await guild.members.fetch({ user: userId, force: true }).catch(() => null);
-        if (!member) return;
-        
-        const logCh = await client.channels.fetch(CH_LOG).catch(() => null);
+function loadProcessed() {
+  try {
+    if (!fs.existsSync(PROCESSED_PATH)) return { messages: {}, jobIds: {}, recentDeliveries: [] };
+    const raw = JSON.parse(fs.readFileSync(PROCESSED_PATH, 'utf8'));
+    // Zpětná kompatibilita, kdyby byl soubor ve starém formátu
+    if (!raw.messages) return { messages: raw, jobIds: {}, recentDeliveries: [] };
+    if (!raw.jobIds) raw.jobIds = {};
+    if (!raw.recentDeliveries) raw.recentDeliveries = [];
+    return raw;
+  } catch {
+    return { messages: {}, jobIds: {}, recentDeliveries: [] };
+  }
+}
 
-        if (u.completedRoutesDays.length >= 4 && !member.roles.cache.has(ROLE_3RD_ANNIVERSARY)) {
-            await member.roles.add(ROLE_3RD_ANNIVERSARY).catch(() => null);
-            if (logCh) logCh.send(`🎉 <@${userId}> absolvoval/a polovinu eventu a získává roli **3rd Anniversary**!`);
-        }
+function saveProcessed(data) {
+  try {
+    fs.writeFileSync(PROCESSED_PATH, JSON.stringify(data, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Chyba zápisu processed.json:', err);
+  }
+}
 
-        if (u.completedRoutesDays.length >= 8 && !member.roles.cache.has(ROLE_KING)) {
-            await member.roles.add(ROLE_KING).catch(() => null);
-            if (logCh) logCh.send(`👑 <@${userId}> odjel/a všechny eventové trasy a získává roli **Výroční Král**!`);
-        }
+let processed = loadProcessed();
 
-        if (u.uniqueQuestsCompleted && u.uniqueQuestsCompleted.length >= QUESTS.length && !member.roles.cache.has(ROLE_QUESTMASTER)) {
-            await member.roles.add(ROLE_QUESTMASTER).catch(() => null);
-            if (logCh) logCh.send(`📜 <@${userId}> splnil/a VŠECHNY questy v eventu a získává roli **Quest Master**!`);
-        }
-    } catch (e) {}
+function isDuplicateJob(messageId, jobId, driver, from, to, ts) {
+  if (processed.messages[messageId]) return 'message_id';
+  if (jobId && processed.jobIds[jobId]) return 'job_id';
+
+  // Křížová ochrana TB <-> TruckyApp: stejný řidič + stejná trasa do 10 minut
+  const driverNorm = normalizeNameForMatch(driver);
+  const routeKey = buildRouteKey(from, to);
+
+  const dup = processed.recentDeliveries.find(d =>
+    d.driverNorm === driverNorm &&
+    d.routeKey === routeKey &&
+    Math.abs(ts - d.ts) <= DUPLICATE_WINDOW_MS
+  );
+
+  if (dup) return 'cross_app_window';
+  return null;
+}
+
+function markJobProcessed(messageId, jobId, driver, from, to, ts) {
+  processed.messages[messageId] = true;
+  if (jobId) processed.jobIds[jobId] = true;
+
+  processed.recentDeliveries.push({
+    driverNorm: normalizeNameForMatch(driver),
+    routeKey: buildRouteKey(from, to),
+    ts
+  });
+
+  // Udržuj jen posledních 5000 záznamů v paměti
+  if (processed.recentDeliveries.length > 5000) {
+    processed.recentDeliveries = processed.recentDeliveries.slice(-4000);
+  }
+
+  saveProcessed(processed);
 }
 
 // ─────────────────────────────────────────────
-// ZÁLOHOVACÍ SYSTÉM
+// DETEKCE KONVOJE (paměť posledních 5 minut)
 // ─────────────────────────────────────────────
-async function createBackup() {
-    try {
-        const backupCh = await client.channels.fetch(CH_BACKUP).catch(() => null);
-        if (backupCh) {
-            const files = [];
-            if (fs.existsSync(USERS_PATH)) files.push(new AttachmentBuilder(USERS_PATH));
-            if (fs.existsSync(SYSTEM_PATH)) files.push(new AttachmentBuilder(SYSTEM_PATH));
-            if (files.length > 0) {
-                await backupCh.send({
-                    content: `💾 Automatická záloha databáze (${new Date().toLocaleString('cs-CZ')})`,
-                    files
-                });
-                return true;
-            }
-        }
-        return false;
-    } catch (e) {
-        console.error('❌ Chyba při vytváření zálohy:', e);
-        return false;
+const recentLiveJobs = [];
+
+async function checkConvoyBonus(tbName, routeKey, ts) {
+  const cutoff = ts - CONVOY_WINDOW_MS;
+  while (recentLiveJobs.length > 0 && recentLiveJobs[0].ts < cutoff) {
+    recentLiveJobs.shift();
+  }
+
+  const peers = recentLiveJobs.filter(j => j.routeKey === routeKey && j.tbName !== tbName);
+  const currentJob = { tbName, routeKey, ts, convoyRewarded: false };
+  recentLiveJobs.push(currentJob);
+
+  if (peers.length === 0) return;
+
+  const rewardedNames = [];
+  addTokens(tbName, CONVOY_BONUS_SILVER, 0);
+  currentJob.convoyRewarded = true;
+  const currEntry = ensureTbEntry(tbName);
+  rewardedNames.push(currEntry.discordId ? `<@${currEntry.discordId}>` : `**${tbName}**`);
+
+  for (const peer of peers) {
+    if (!peer.convoyRewarded) {
+      addTokens(peer.tbName, CONVOY_BONUS_SILVER, 0);
+      peer.convoyRewarded = true;
+      const peerEntry = ensureTbEntry(peer.tbName);
+      rewardedNames.push(peerEntry.discordId ? `<@${peerEntry.discordId}>` : `**${peer.tbName}**`);
     }
-}
+  }
 
-async function fetchBackupFromDiscord() {
-    try {
-        const backupCh = await client.channels.fetch(CH_BACKUP).catch(() => null);
-        if (!backupCh) return null;
-
-        const messages = await backupCh.messages.fetch({ limit: 50 });
-        let latestUsersData = null;
-        let latestSystemData = null;
-        let latestTimestamp = 0;
-
-        for (const [_, msg] of messages) {
-            if (msg.attachments.size > 0) {
-                for (const [_, attachment] of msg.attachments) {
-                    try {
-                        const response = await fetch(attachment.url);
-                        const data = await response.json();
-
-                        if (attachment.name.includes('users_db') && msg.createdTimestamp > latestTimestamp) {
-                            latestUsersData = data;
-                            latestTimestamp = msg.createdTimestamp;
-                        }
-                        if (attachment.name.includes('system_db') && msg.createdTimestamp > latestTimestamp) {
-                            latestSystemData = data;
-                            latestTimestamp = msg.createdTimestamp;
-                        }
-                    } catch (e) {}
-                }
-            }
-        }
-
-        return { users: latestUsersData, system: latestSystemData, timestamp: latestTimestamp };
-    } catch (error) {
-        console.error('❌ Chyba při stahování záloh z Discordu:', error);
-        return null;
-    }
+  await sendEventLog(
+    `🎄 **Vánoční konvoj!**\n` +
+    `Řidiči ${rewardedNames.join(', ')} dokončili společně trasu **${formatRouteKey(routeKey)}** (do 5 minut od sebe) a každý získává bonus **+${CONVOY_BONUS_SILVER} 🥈**!`
+  );
 }
 
 // ─────────────────────────────────────────────
-// ČASOVAČE
+// NÁHODNÉ EVENTY NA CESTÁCH (30 % šance u live zakázek)
 // ─────────────────────────────────────────────
-setInterval(async () => {
-    createBackup();
-}, 15 * 60 * 1000);
+async function rollRoadEvent(tbName, nowMs) {
+  if (Math.random() > 0.30) return { invalidated: false };
 
-setInterval(() => {
-    const now = Date.now();
-    const czTime = new Date(new Date(now).toLocaleString("en-US", {timeZone: "Europe/Prague"}));
+  const entry = ensureTbEntry(tbName);
+  const userTag = entry.discordId ? `<@${entry.discordId}>` : `**${entry.tbName}**`;
+  const hasWinterTires = entry.boosts.winterTiresUntil > nowMs;
 
-    if (czTime.getMinutes() % 30 === 0) {
-        autoReprocessJobs();
+  const roll = Math.random() * 100;
+
+  // 1) 🎅 Setkání se Santou (25 %)
+  if (roll < 25) {
+    addTokens(entry.tbName, 10, 0);
+    await sendEventLog(`🎅 **Setkání se Santou!** ${userTag} potkal Santu na odpočívadle a dostal bonus **+10 🥈**!`);
+    return { invalidated: false };
+  }
+
+  // 2) ✨ Vánoční zázrak (10 %)
+  if (roll < 35) {
+    addTokens(entry.tbName, 0, 1);
+    await tryAssignGoldRoleForTb(entry.tbName);
+    await sendEventLog(`✨ **Vánoční zázrak!** ${userTag} chytil prázdnou dálnici a zelenou vlnu — získává **+1 🥇** navíc!`);
+    return { invalidated: false };
+  }
+
+  // 3) 📦 Zapomenutý balíček (15 %)
+  if (roll < 50) {
+    const pkgRoll = Math.random();
+    if (pkgRoll < 0.40) {
+      entry.boosts.talisman += 1;
+      saveTokens(tokens);
+      await sendEventLog(`📦 **Zapomenutý balíček!** ${userTag} našel u benzínky balíček a v něm **1× 🛡️ Ochranný Talisman**!`);
+    } else if (pkgRoll < 0.80) {
+      entry.boosts.winterTiresUntil = Math.max(entry.boosts.winterTiresUntil, nowMs) + 24 * 60 * 60 * 1000;
+      saveTokens(tokens);
+      await sendEventLog(`📦 **Zapomenutý balíček!** ${userTag} našel u benzínky **❄️ Zimní pneumatiky na 24 hodin zdarma**!`);
+    } else {
+      const goldWon = Math.random() < 0.7 ? 1 : 2;
+      addTokens(entry.tbName, 0, goldWon);
+      await tryAssignGoldRoleForTb(entry.tbName);
+      await sendEventLog(`📦 **Zapomenutý balíček!** ${userTag} rozbalil nalezený dárek a našel v něm **+${goldWon} 🥇**!`);
     }
+    return { invalidated: false };
+  }
 
-    if (now >= EVENT_END_DATE && !isDevMode && !systemDb.eventClosedAnnounced) {
-        systemDb.eventClosedAnnounced = true;
-        saveSystem();
-        client.channels.fetch(CH_ROUTES).then(ch => {
-            ch.send("🏁 **EVENT JE OFICIÁLNĚ U KONCE!** 🏁\n\nDěkujeme všem za účast! Přijímání zakázek bylo právě ukončeno. Nyní zpracováváme data a vyhlášení výsledků proběhne po 20:00!");
-        }).catch(() => {});
-        return;
+  // 4) 🌨️ Sněhová kalamita (18 %)
+  if (roll < 68) {
+    if (hasWinterTires) {
+      await sendEventLog(`🌨️ **Sněhová kalamita!** ${userTag} vjel do závějí, ale díky **❄️ Zimním pneumatikám** projel bez ztráty!`);
+    } else {
+      addTokens(entry.tbName, -6, 0);
+      await sendEventLog(`🌨️ **Sněhová kalamita!** ${userTag} zapadl v závěji, odtahovka ho stála **6 🥈**.`);
     }
+    return { invalidated: false };
+  }
 
-    let expectedDay = systemDb.currentDay;
-    if (now >= EVENT_START_DATE) {
-        expectedDay = Math.floor((now - EVENT_START_DATE) / (24 * 60 * 60 * 1000)) + 1;
-    } else if (isDevMode && systemDb.currentDay === 0) {
-        expectedDay = 1;
+  // 5) 🧊 Náledí na dálnici (17 %)
+  if (roll < 85) {
+    if (hasWinterTires) {
+      await sendEventLog(`🧊 **Náledí na dálnici!** ${userTag} to udržel na silnici díky **❄️ Zimním pneumatikám** — žádná ztráta!`);
+    } else {
+      addTokens(entry.tbName, -5, 0);
+      await sendEventLog(`🧊 **Náledí na dálnici!** ${userTag} sklouzl do příkopu a přišel o **5 🥈**.`);
     }
+    return { invalidated: false };
+  }
 
-    if (expectedDay > 0 && expectedDay <= 8 && systemDb.currentDay !== expectedDay) {
-        systemDb.currentDay = expectedDay;
-        systemDb.communityJobsToday = 0;
-        systemDb.hhCountToday = 0;
-        systemDb.currentDailyRewardText = "";
-        systemDb.currentDailyGoal = 0; 
-        systemDb.goalReachedAnnounced = false;
-        saveSystem();
-        
-        announceDailyRoute(systemDb.currentDay);
-        
-        for (const key in usersDb) usersDb[key].lastQuestSkip = 0;
-        saveUsers();
+  // 6) 🚗 Troll na cestě (11 %) -> zneplatní zakázku
+  if (roll < 96) {
+    if (entry.boosts.talisman > 0) {
+      entry.boosts.talisman -= 1;
+      saveTokens(tokens);
+      await sendEventLog(`🚗 **Troll v protisměru!** ${userTag} málem přišel o zakázku, ale **🛡️ Ochranný Talisman** ho zachránil!`);
+      return { invalidated: false };
     }
+    await sendEventLog(`🚗 **Troll v protisměru!** ${userTag} potkal Skodu v protisměru — tato zakázka byla **zneplatněna** a nedostaneš za ni odměnu!`);
+    return { invalidated: true };
+  }
 
-    if ((czTime.getHours() === 7 || czTime.getHours() === 19) && czTime.getMinutes() === 0 && systemDb.currentDay > 0 && now < EVENT_END_DATE) {
-        startNewSecretCity();
-    }
+  // 7) 😈 Grinch (4 % z eventů) -> ukradne VŠECHNY stříbrné
+  if (entry.boosts.talisman > 0) {
+    entry.boosts.talisman -= 1;
+    saveTokens(tokens);
+    await sendEventLog(`😈 **Přepadl tě Grinch!** Chtěl ukrást všechny stříbrné uživateli ${userTag}, ale **🛡️ Ochranný Talisman** ho zahnal!`);
+    return { invalidated: false };
+  }
 
-    if (czTime.getHours() % 3 === 0 && czTime.getHours() !== 19 && czTime.getMinutes() === 0 && systemDb.currentDay > 0 && systemDb.currentDay <= 8 && now < EVENT_END_DATE) {
-        revealNextLetter();
-    }
-
-    if (czTime.getMinutes() % 5 === 0 && systemDb.currentDay > 0 && systemDb.currentDay <= 8 && now < EVENT_END_DATE) {
-        updateCommunityProgressBar();
-    }
-
-    if (systemDb.hhActiveUntil > 0 && now >= systemDb.hhActiveUntil) {
-        sweepHappyHourMessages();
-        systemDb.hhMessageId = null;
-        systemDb.hhActiveUntil = 0;
-        saveSystem();
-    }
-
-    if (czTime.getMinutes() === 0 && systemDb.currentDay > 0 && systemDb.currentDay <= 8 && now < EVENT_END_DATE) {
-        if (now >= systemDb.hhActiveUntil && systemDb.hhCountToday < 2) {
-            if (Math.random() < 0.10) {
-                systemDb.hhActiveUntil = now + (60 * 60 * 1000);
-                systemDb.hhCountToday += 1;
-                const hhEndUnix = Math.floor(systemDb.hhActiveUntil / 1000);
-                saveSystem();
-                client.channels.fetch(CH_ROUTES).then(async ch => {
-                    const msg = await ch.send(`🌟 **HAPPY HOUR PRÁVĚ ZAČALA!** Následující 1 hodinu jsou ziskované XP u všech EVENTOVÝCH zakázek násobeny 1.5x!\n⏳ **Konec:** <t:${hhEndUnix}:R>`);
-                    systemDb.hhMessageId = msg.id;
-                    saveSystem();
-                }).catch(() => {});
-            }
-        }
-    }
-}, 60 * 1000);
+  const stolen = entry.silver;
+  entry.silver = 0;
+  saveTokens(tokens);
+  await sendEventLog(
+    `😈 **Přepadl tě GRINCH!** ${userTag} neměl Ochranný Talisman a Grinch mu vybral celou spací kabinu — ukradl **${stolen} 🥈**! *(Zlaté zůstaly v bezpečí.)*`
+  );
+  return { invalidated: false };
+}
 
 // ─────────────────────────────────────────────
-// SLASH COMMANDS
+// DISCORD BOT – setup
+// ─────────────────────────────────────────────
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.GuildMembers,
+    GatewayIntentBits.MessageContent
+  ]
+});
+
+let config = loadConfig() || { channelId: null, lastPublishedDay: 0, messages: {} };
+
+async function sendEventLog(content) {
+  const targetChannelId = EVENT_LOG_CHANNEL_ID || config.channelId || CH_JOBS_1;
+  if (!targetChannelId) return;
+  try {
+    const ch = await client.channels.fetch(targetChannelId);
+    if (ch && ch.isTextBased()) await ch.send({ content });
+  } catch (err) {
+    console.warn('Nemohu poslat event log:', err.message);
+  }
+}
+
+async function tryAssignGoldRoleForTb(tbName) {
+  const key = findExistingTbKey(tbName) || tbName;
+  const entry = tokens[key];
+  if (!entry || entry.gold < 5 || !entry.discordId || !GUILD_ID || !GOLD_ROLE_ID) return;
+  try {
+    const guild = await client.guilds.fetch(GUILD_ID);
+    const member = await guild.members.fetch(entry.discordId);
+    if (!member.roles.cache.has(GOLD_ROLE_ID)) {
+      await member.roles.add(GOLD_ROLE_ID, 'Získáno alespoň 5 zlatých žetonů v adventním kalendáři 2026');
+    }
+  } catch (err) {
+    console.warn(`Nemohu přidat roli GOLD (${key}):`, err.message);
+  }
+}
+
+// ─────────────────────────────────────────────
+// Slash commandy – definice
 // ─────────────────────────────────────────────
 const commands = [
-    new SlashCommandBuilder().setName("profil").setDescription("Zobrazí tvůj nebo cizí profil v eventu.")
-        .addUserOption(o => o.setName("hrac").setDescription("Vyber hráče (volitelné)").setRequired(false)),
-    new SlashCommandBuilder().setName("quest").setDescription("Zobrazí tvůj aktuální quest a jeho postup."),
-    new SlashCommandBuilder().setName("link").setDescription("🔗 Propojí tvůj Discord s přesným nickem na TrucksBooku.")
-        .addStringOption(o => o.setName("nick").setDescription("PŘESNÝ nick na TrucksBooku (NEoznačuj se zavináčem, napiš to textem!)").setRequired(true)),
-    new SlashCommandBuilder().setName("quest-skip").setDescription("Přeskočí aktuální quest a vylosuje ti jiný (1x denně zdarma)."),
-    new SlashCommandBuilder().setName("odmeny").setDescription("Zobrazí přehled odměn, šance na drop a informace o losování."),
-    new SlashCommandBuilder().setName("leaderboard").setDescription("Zobrazí žebříček eventu.")
-        .addStringOption(o => o.setName("kategorie").setDescription("Podle čeho?").setRequired(true).addChoices(
-            { name: '⭐ Získané XP', value: 'xp' },
-            { name: '🚚 Najeté Kilometry', value: 'km' },
-            { name: '📦 Doručené Zakázky', value: 'jobs' },
-            { name: '📜 Splněné Questy', value: 'quests' }
-        )),
-    new SlashCommandBuilder().setName("test-cteni").setDescription("🛠️ (DEV) Otestuje, jak bot přečte zkopírovaný text zakázky.")
-        .addStringOption(o => o.setName("text").setDescription("Vlož text zakázky z bota").setRequired(true)),
-    new SlashCommandBuilder().setName("dev-override").setDescription("🛠️ (DEV) ADMIN: Zapne testovací režim."),
-    new SlashCommandBuilder().setName("dev-reprocess").setDescription("🛠️ (DEV) Zpětně projde zakázky a uzná ty, co chyběly.")
-        .addStringOption(o => o.setName("kanal").setDescription("ID kanálu").setRequired(true)),
-    new SlashCommandBuilder().setName("dev-fetch-backup").setDescription("🛠️ (DEV) Stáhne a aplikuje poslední zálohu z backup kanálu."),
-    new SlashCommandBuilder().setName("dev-create-backup").setDescription("🛠️ (DEV) Vytvoří manuální zálohu databáze."),
-    new SlashCommandBuilder().setName("fullanalyze").setDescription("🛠️ (ADMIN) Smaže statistiky, přepočítá zakázky a smaže špatné linky.")
-        .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
-    new SlashCommandBuilder().setName("admin-restore").setDescription("🛠️ ADMIN: Obnoví databázi z nahraných JSON souborů.")
-        .addAttachmentOption(o => o.setName("users_db").setDescription("Soubor users_db.json").setRequired(false))
-        .addAttachmentOption(o => o.setName("system_db").setDescription("Soubor system_db.json").setRequired(false)),
-    new SlashCommandBuilder().setName("admin-unlink").setDescription("🛠️ ADMIN: Smaže uživatele z databáze a uvolní jeho zakázky.")
-        .addUserOption(o => o.setName("hrac").setDescription("Hráč k odpojení").setRequired(true)),
-    new SlashCommandBuilder().setName("admin-link").setDescription("🛠️ ADMIN: Ručně propojí hráče s TB nickem a dohledá historii.")
-        .addUserOption(o => o.setName("hrac").setDescription("Hráč").setRequired(true))
-        .addStringOption(o => o.setName("nick").setDescription("TB nick čistým textem").setRequired(true)),
-    new SlashCommandBuilder().setName("admin-addxp").setDescription("🛠️ ADMIN: Přidá nebo odebere hráči XP.")
-        .addUserOption(o => o.setName("hrac").setDescription("Hráč").setRequired(true))
-        .addIntegerOption(o => o.setName("xp").setDescription("Počet XP (kladné pro přidání, záporné pro odečtení)").setRequired(true))
+  new SlashCommandBuilder().setName("setup").setDescription("Nastaví kanál pro adventní kalendář 2026."),
+  new SlashCommandBuilder().setName("zetony").setDescription("Ukáže tvůj stav žetonů, statistik a aktivních boostů."),
+  new SlashCommandBuilder()
+    .setName("smenarna")
+    .setDescription("Smění stříbrné žetony na zlaté (kurz 5 🥈 = 1 🥇, jednosměrná).")
+    .addIntegerOption(o => o.setName("zlate").setDescription("Kolik zlatých chceš získat (1 🥇 = 5 🥈)").setRequired(true).setMinValue(1)),
+  new SlashCommandBuilder().setName("kolo").setDescription("Zatoč malým kolem štěstí za 50 🥈 (šance na DLC a zlaté žetony)."),
+  new SlashCommandBuilder().setName("obchod").setDescription("Zobrazí nabídku vánočních boostů a vylepšení za stříbrné žetony."),
+  new SlashCommandBuilder()
+    .setName("koupit")
+    .setDescription("Koupí vybraný boost z vánočního obchodu.")
+    .addStringOption(o =>
+      o.setName("polozka").setDescription("Co chceš koupit?").setRequired(true).addChoices(
+        { name: "❄️ Zimní pneumatiky (30 🥈)", value: "zimni_pneu" },
+        { name: "⏰ Sáně na poslední chvíli (10 🥈)", value: "sane" },
+        { name: "🍀 Čtyřlístek štěstí (25 🥈)", value: "ctyrlistek" },
+        { name: "🛡️ Ochranný Talisman (20 🥈)", value: "talisman" },
+        { name: "🎅 Vánoční Trucker 26 role (50 🥈)", value: "trucker_role" }
+      )
+    ),
+  new SlashCommandBuilder()
+    .setName("darek")
+    .setDescription("Pošle kolegovi 🎁 Vánoční dárek za 15 🥈 (obdrží 10–25 🥈 nebo 1 🥇).")
+    .addUserOption(o => o.setName("uzivatel").setDescription("Komu chceš dárek poslat?").setRequired(true)),
+  new SlashCommandBuilder()
+    .setName("preview")
+    .setDescription("Náhled adventní trasy pro konkrétní den.")
+    .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–25)").setRequired(true).setMinValue(1).setMaxValue(25)),
+  new SlashCommandBuilder()
+    .setName("leaderboard")
+    .setDescription("Zobrazí žebříček řidičů – zlaté žetony, kilometry nebo zakázky.")
+    .addIntegerOption(o => o.setName("strana").setDescription("Číslo strany").setRequired(false).setMinValue(1))
+    .addStringOption(o =>
+      o.setName("typ").setDescription("Typ žebříčku").addChoices(
+        { name: "Zlaté žetony", value: "tokens" },
+        { name: "Kilometry", value: "km" },
+        { name: "Počet zakázek", value: "jobs" }
+      ).setRequired(false)
+    ),
+  new SlashCommandBuilder()
+    .setName("link")
+    .setDescription("Propojí tvůj Discord účet s TB / TruckyApp nickem.")
+    .addStringOption(o => o.setName("tb_nick").setDescription("Tvůj nick na TrucksBooku / TruckyApp").setRequired(true)),
+  new SlashCommandBuilder()
+    .setName("admin-link")
+    .setDescription("ADMIN: ručně propojí Discord uživatele s nickem.")
+    .addUserOption(o => o.setName("uzivatel").setDescription("Discord uživatel").setRequired(true))
+    .addStringOption(o => o.setName("tb_nick").setDescription("Nick").setRequired(true))
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("unlink")
+    .setDescription("ADMIN: odstraní propojení nicku s Discord účtem.")
+    .addStringOption(o => o.setName("tb_nick").setDescription("Nick").setRequired(true))
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("publish_day")
+    .setDescription("ADMIN: ručně zveřejní vybraný adventní den v tomto kanálu.")
+    .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–25)").setRequired(true).setMinValue(1).setMaxValue(25))
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("analyzovat")
+    .setDescription("ADMIN: projde historii zakázek (TB + TruckyApp) a doplní chybějící žetony.")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("fullanalyze")
+    .setDescription("ADMIN: kompletně přepočítá žetony a statistiky od začátku eventu (RESET!).")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("admin-dump")
+    .setDescription("ADMIN: exportuje tokens.json se žetony.")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("addpoints")
+    .setDescription("ADMIN: ručně přidá zlaté nebo stříbrné žetony uživateli.")
+    .addUserOption(o => o.setName("uzivatel").setDescription("Discord uživatel").setRequired(true))
+    .addIntegerOption(o => o.setName("zlate").setDescription("Počet zlatých žetonů").setRequired(false))
+    .addIntegerOption(o => o.setName("stribrne").setDescription("Počet stříbrných žetonů").setRequired(false))
+    .addStringOption(o => o.setName("tb_nick").setDescription("Volitelné: konkrétní nick").setRequired(false))
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
 ].map(c => c.toJSON());
 
-// ⬇️ CLIENT ⬇️
-const client = new Client({
-    intents: [GatewayIntentBits.Guilds, GatewayIntentBits.GuildMembers, GatewayIntentBits.GuildMessages, GatewayIntentBits.MessageContent]
-});
+const rest = new REST({ version: '10' }).setToken(TOKEN);
 
-// ⬇️ MESSAGE CREATE HANDLER ⬇️
-client.on('messageCreate', async (m) => {
-    if (m.channel.id !== CH_JOBS_1 && m.channel.id !== CH_JOBS_2) return;
-
-    const res = await processJobMessage(m);
-
-    if (res.status === 'added' && !res.userKey.startsWith('UNLINKED_')) {
-        if (res.secretCityFound) {
-            await transferRole(GUILD_ID, ROLE_SECRET_EXPLORER, res.userKey);
-        }
-        if (res.isNewHunterDne) {
-            await transferRole(GUILD_ID, ROLE_HUNTER_DNE, res.userKey);
-        }
-
-        const logCh = await client.channels.fetch(CH_LOG).catch(() => null);
-        if (logCh) {
-            let msg = `✅ **${res.driver}** dovezl/a zakázku (${res.jobData.km} km).`;
-            if (res.isEventRoute) msg += ` 🎯 Eventová trasa (+100 XP).`;
-            else msg += ` 🚚 Normální trasa (+50 XP).`;
-            if (res.isNewHunterDne) msg += ` 🏹 Získává titul **HUNTER DNE**!`;
-            if (res.isHappyHourJob) msg += ` 🌟 **HAPPY HOUR 1.5x XP!**`;
-            msg += ` Získal/a **+${res.earnedXP} XP**.`;
-            if (res.questCompleted) msg += ` 🏆 Splnil/a QUEST a získal/a **+${res.earnedQuestXP} XP**!`;
-            if (res.secretCityFound) msg += ` 🕵️‍♂️ **ODHALIL/A TAJNÉ MĚSTO (+1000 XP)**!`;
-            logCh.send(msg).catch(() => {});
-        }
-    }
-});
-
-// ─────────────────────────────────────────────
-// HELPER FUNKCE: LINK & AUTO-RECOVERY
-// ─────────────────────────────────────────────
-async function performLinkAndRecovery(interaction, targetUser, nick) {
-    await interaction.deferReply({ ephemeral: true });
-
-    const u = getUser(targetUser.id, nick);
-    u.tbName = nick;
-
-    let mergedMsg = "";
-    let foundUnlinkedKey = null;
-
-    for (const key in usersDb) {
-        if (key.startsWith('UNLINKED_')) {
-            const unlinkedNick = normalizeStr(usersDb[key].tbName);
-            if (unlinkedNick === normalizeStr(nick) || unlinkedNick.includes(normalizeStr(nick))) {
-                foundUnlinkedKey = key;
-                break;
-            }
-        }
-    }
-
-    if (foundUnlinkedKey) {
-        const unlinked = usersDb[foundUnlinkedKey];
-        u.xp += unlinked.xp || 0;
-        u.km += unlinked.km || 0;
-        u.eventJobs += unlinked.eventJobs || 0;
-        u.completedQuests += unlinked.completedQuests || 0;
-        
-        u.processedJobs = [...new Set([...(u.processedJobs || []), ...(unlinked.processedJobs || [])])];
-        u.recentJobHashes = [...new Set([...(u.recentJobHashes || []), ...(unlinked.recentJobHashes || [])])];
-        u.completedRoutesDays = [...new Set([...(u.completedRoutesDays || []), ...(unlinked.completedRoutesDays || [])])];
-        u.uniqueQuestsCompleted = [...new Set([...(u.uniqueQuestsCompleted || []), ...(unlinked.uniqueQuestsCompleted || [])])];
-        
-        delete usersDb[foundUnlinkedKey];
-        mergedMsg = `\n♻️ Našel jsem v paměti nepřiřazené zakázky z webhooku a rovnou je převedl (+${unlinked.xp} XP, +${unlinked.km} km)!`;
-    }
-
-    saveUsers();
-    await checkMilestoneRoles(targetUser.id);
-
-    await interaction.editReply(`✅ Účet propojen s nickem **${nick}**.${mergedMsg}\n\n⏳ Spouštím hloubkovou kontrolu zakázek od začátku eventu (tohle může trvat trochu déle)...`);
-
-    let processedCount = 0;
-    let validCount = 0;
-
-    try {
-        for (const channelId of [CH_JOBS_1, CH_JOBS_2]) {
-            const targetChannel = await client.channels.fetch(channelId).catch(() => null);
-            if (!targetChannel) continue;
-
-            const allMessages = await fetchAllEventMessages(targetChannel);
-
-            for (const msg of allMessages) {
-                if (msg.embeds.length > 0) {
-                    const driverName = msg.embeds[0].author?.name || msg.embeds[0].title || "";
-                    if (normalizeStr(driverName).includes(normalizeStr(nick)) || normalizeStr(nick).includes(normalizeStr(driverName))) {
-                        const result = await processJobMessage(msg);
-                        processedCount++;
-                        if (result.status === 'added') validCount++;
-                    }
-                }
-            }
-        }
-        
-        saveUsers();
-        await interaction.editReply(`✅ Účet propojen s nickem **${nick}**.${mergedMsg}\n\n🔍 **Výsledek hloubkové kontroly:**\n📝 Zkontrolováno tvých zpráv: **${processedCount}**\n✅ Zpětně uznáno zakázek: **${validCount}**`);
-
-    } catch (error) {
-        await interaction.editReply(`✅ Účet propojen s nickem **${nick}**.${mergedMsg}\n\n⚠️ Kontrola historie se nedokončila kvůli chybě: ${error.message}`);
-    }
+async function registerCommands() {
+  try {
+    await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands });
+    console.log("✅ Slash commandy pro rok 2026 zaregistrovány.");
+  } catch (e) {
+    console.error("Chyba při registraci commandů:", e);
+  }
 }
 
 // ─────────────────────────────────────────────
-// SLASH INTERAKCE
+// Hledání trasy (včetně +2h pro Sáně na poslední chvíli)
+// ─────────────────────────────────────────────
+function findMatchingRoute(from, to, ts, entry) {
+  for (const r of ROUTES) {
+    const matchCities =
+      (cityMatches(from, r.from) && cityMatches(to, r.to)) ||
+      (cityMatches(from, r.to) && cityMatches(to, r.from));
+
+    if (!matchCities) continue;
+
+    const { start, end } = getWindow(r.day);
+    if (ts >= start && ts < end) return { route: r, usedLateSleigh: false };
+
+    if (entry && entry.boosts.lateSleigh > 0 && ts >= end && ts < end + 2 * 60 * 60 * 1000) {
+      return { route: r, usedLateSleigh: true };
+    }
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────
+// Analýza historie zakázek (TB + TruckyApp, inkrementální i full)
+// ─────────────────────────────────────────────
+async function runHistoryAnalysis(isFullReset = false) {
+  if (isFullReset) {
+    tokens = {};
+    saveTokens(tokens);
+    processed = { messages: {}, jobIds: {}, recentDeliveries: [] };
+    saveProcessed(processed);
+  }
+
+  let scanned = 0;
+  let rewarded = 0;
+  let duplicates = 0;
+
+  // Stáhneme zprávy z obou kanálů a seřadíme chronologicky, aby dedup fungoval deterministicky
+  const allMessages = [];
+  for (const chId of JOB_CHANNELS) {
+    const channel = await client.channels.fetch(chId).catch(() => null);
+    if (!channel || !channel.isTextBased()) continue;
+
+    let lastId = null;
+    let stop = false;
+    while (!stop) {
+      const fetched = await channel.messages.fetch({ limit: 100, before: lastId ?? undefined }).catch(() => new Map());
+      if (fetched.size === 0) break;
+
+      const msgs = Array.from(fetched.values());
+      for (const msg of msgs) {
+        if (msg.createdTimestamp < EVENT_START) {
+          stop = true;
+          break;
+        }
+        allMessages.push(msg);
+      }
+      lastId = msgs[msgs.length - 1].id;
+    }
+  }
+
+  allMessages.sort((a, b) => a.createdTimestamp - b.createdTimestamp);
+
+  for (const message of allMessages) {
+    scanned++;
+    if (!message.embeds?.length) continue;
+    const ts = message.createdTimestamp || Date.now();
+
+    for (const embed of message.embeds) {
+      const job = extractJobDataFromEmbed(embed);
+      if (!job) continue;
+
+      const dupReason = isDuplicateJob(message.id, job.jobId, job.driver, job.rawOrigin, job.rawDest, ts);
+      if (dupReason) {
+        duplicates++;
+        continue;
+      }
+
+      const match = findMatchingRoute(job.rawOrigin, job.rawDest, ts, null);
+      if (!match) continue;
+
+      recordJobStats(job.driver, job.rawOrigin, job.rawDest, job.km);
+      await tryAutoLinkTbToDiscord(job.driver);
+      addTokens(job.driver, match.route.silver, match.route.gold);
+      await tryAssignGoldRoleForTb(job.driver);
+
+      markJobProcessed(message.id, job.jobId, job.driver, job.rawOrigin, job.rawDest, ts);
+      rewarded++;
+    }
+  }
+
+  return { scanned, rewarded, duplicates };
+}
+
+// ─────────────────────────────────────────────
+// Slash commandy handler
 // ─────────────────────────────────────────────
 client.on("interactionCreate", async interaction => {
-    if (!interaction.isChatInputCommand()) return;
+  if (!interaction.isChatInputCommand()) return;
 
-    if (interaction.commandName === "profil") {
-        const targetUser = interaction.options.getUser("hrac") || interaction.user;
-        const u = usersDb[targetUser.id];
-        if (!u || u.id === "null" || u.tbName === "null") return interaction.reply({ content: "❌ Tento profil v eventu zatím neexistuje nebo obsahuje chybu.", ephemeral: true });
-        const q = QUESTS.find(quest => quest.id === u.currentQuestId);
+  if (interaction.commandName === "setup") {
+    config.channelId = interaction.channel.id;
+    saveConfig(config);
+    await interaction.reply({
+      content: "📌 Kanál pro adventní kalendář 2026 byl uložen.\nBot bude od 6.12. do 31.12. publikovat okénka každý den v 18:00.",
+      ephemeral: true
+    });
+    return;
+  }
 
-        const embed = new EmbedBuilder()
-            .setTitle(`📊 Profil hráče - ${u.tbName}`)
-            .addFields(
-                { name: "⭐ Získané XP", value: `${u.xp} XP`, inline: true },
-                { name: "🚚 Najeté kilometry", value: `${u.km} km`, inline: true },
-                { name: "📦 Eventové zakázky", value: `${u.eventJobs}`, inline: true },
-                { name: "📜 Splněné questy", value: `${u.completedQuests}`, inline: true },
-                { name: "🎯 Aktuální Quest", value: q ? `${q.desc}\nProgres: ${u.questProgress} / ${q.targetCount || q.targetKm || q.target}` : "Žádný", inline: false }
-            )
-            .setColor(EVENT_COLOR);
-        return interaction.reply({ embeds: [embed] });
+  if (interaction.commandName === "zetony") {
+    const { totalSilver, totalGold, details, totalJobs, totalKm } = getTokensForDiscordUser(interaction.user.id);
+    if (details.length === 0) {
+      await interaction.reply({ content: `${interaction.user}, nemáš propojený žádný účet. Použij nejdřív \`/link\`.` });
+      return;
     }
 
-    if (interaction.commandName === "quest") {
-        const u = getUser(interaction.user.id, interaction.user.username);
-        const q = QUESTS.find(quest => quest.id === u.currentQuestId);
-        if (!q) return interaction.reply({ content: "❌ Nepodařilo se načíst tvůj quest.", ephemeral: true });
+    const lines = details.map(d => `• **${d.tbName}** — 🥇 ${d.gold} | 🥈 ${d.silver}`);
+    const { routeKey, jobs } = getFavoriteRouteForDiscordUser(interaction.user.id);
 
-        let tierColor = 0x808080;
-        let tierName = "⚪ Běžný";
-        if (q.tier === "rare") { tierColor = 0x0070FF; tierName = "🔵 Vzácný"; }
-        if (q.tier === "epic") { tierColor = 0xA335EE; tierName = "🟣 Epický"; }
+    const primary = details[0].boosts;
+    const now = Date.now();
+    const boostLines = [];
+    if (primary.winterTiresUntil > now) {
+      const hrs = Math.ceil((primary.winterTiresUntil - now) / (1000 * 60 * 60));
+      boostLines.push(`❄️ Zimní pneumatiky (zbývá ~${hrs} h)`);
+    }
+    if (primary.lateSleigh > 0) boostLines.push(`⏰ Sáně na poslední chvíli: **${primary.lateSleigh}×**`);
+    if (primary.clover > 0) boostLines.push(`🍀 Čtyřlístek štěstí: **${primary.clover}×**`);
+    if (primary.talisman > 0) boostLines.push(`🛡️ Ochranný Talisman: **${primary.talisman}×**`);
 
-        const targetRequired = q.targetCount || q.targetKm || q.target;
-        const progressPercent = Math.min(100, Math.floor(((u.questProgress || 0) / targetRequired) * 100));
+    let statsText = `🚚 Zakázky v eventu: **${totalJobs}**\n🧭 Ujeté kilometry: **${totalKm} km**\n`;
+    if (routeKey && jobs > 0) statsText += `⭐ Nejčastější trasa: **${formatRouteKey(routeKey)}** (**${jobs}×**)\n`;
 
-        const embed = new EmbedBuilder()
-            .setTitle(`🎯 Tvůj aktuální quest`)
-            .setDescription(`**${q.desc}**\n\n📊 **Postup:** ${u.questProgress || 0} / ${targetRequired} (${progressPercent}%)\n🎁 **Odměna:** ${q.reward} XP\n⭐ **Rarita:** ${tierName}`)
-            .setColor(tierColor)
-            .setFooter({ text: "Quest můžeš 1x denně přeskočit pomocí /quest-skip" });
+    await interaction.reply({
+      content: `📣 ${interaction.user}, tady je tvůj aktuální stav:`,
+      embeds: [{
+        title: "💰 Stav žetonů a inventář (2026)",
+        description:
+          `🥇 Zlaté (do finální točky & žebříčku): **${totalGold}**\n` +
+          `🥈 Stříbrné (na obchod, směnárnu & kolo): **${totalSilver}**\n\n` +
+          statsText +
+          `\n🎒 **Aktivní boosty & inventář:**\n` +
+          (boostLines.length ? boostLines.join('\n') : '_Žádné aktivní boosty_') +
+          `\n\nRozpis nicků:\n${lines.join('\n')}`,
+        color: BRAND_COLOR
+      }]
+    });
+    return;
+  }
 
-        return interaction.reply({ embeds: [embed] });
+  if (interaction.commandName === "smenarna") {
+    const goldWanted = interaction.options.getInteger("zlate");
+    const costSilver = goldWanted * 5;
+    const primary = getPrimaryTbForDiscordUser(interaction.user.id);
+
+    if (!primary) return interaction.reply({ content: "❌ Nejdřív si propoj svůj účet pomocí `/link`.", ephemeral: true });
+    if (primary.entry.silver < costSilver) {
+      return interaction.reply({ content: `❌ Nemáš dostatek stříbrných. Potřebuješ **${costSilver} 🥈**, máš **${primary.entry.silver} 🥈**.`, ephemeral: true });
     }
 
-    if (interaction.commandName === "link") {
-        const nick = interaction.options.getString("nick");
-        if (/^\d{17,20}$/.test(nick.trim())) {
-            return interaction.reply({ content: "❌ **Chyba:** Zadal jsi Discord ID (označil ses)! Musíš napsat svůj PŘESNÝ textový nick z TrucksBooku tak, jak ho máš ve hře.", ephemeral: true });
-        }
-        await performLinkAndRecovery(interaction, interaction.user, nick);
-        return;
+    addTokens(primary.tbName, -costSilver, goldWanted);
+    await tryAssignGoldRoleForTb(primary.tbName);
+
+    return interaction.reply({
+      content: `💱 **Směna proběhla úspěšně!**\n${interaction.user} směnil **${costSilver} 🥈** za **${goldWanted} 🥇**.\nNový stav: 🥇 **${primary.entry.gold}** | 🥈 **${primary.entry.silver}**`
+    });
+  }
+
+  if (interaction.commandName === "kolo") {
+    const SPIN_COST = 50;
+    const primary = getPrimaryTbForDiscordUser(interaction.user.id);
+
+    if (!primary) return interaction.reply({ content: "❌ Nejdřív si propoj svůj účet pomocí `/link`.", ephemeral: true });
+    if (primary.entry.silver < SPIN_COST) {
+      return interaction.reply({ content: `❌ Zatočení stojí **${SPIN_COST} 🥈**, máš jen **${primary.entry.silver} 🥈**.`, ephemeral: true });
     }
 
-    if (interaction.commandName === "quest-skip") {
-        const u = getUser(interaction.user.id, interaction.user.username);
-        if (u.lastQuestSkip === 1) return interaction.reply({ content: "❌ Dnes už jsi quest jednou přeskočil/a. Další skip bude možný až po 19:00.", ephemeral: true });
+    addTokens(primary.tbName, -SPIN_COST, 0);
 
-        u.currentQuestId = getRandomQuestId();
-        u.questProgress = 0;
-        u.lastQuestSkip = 1;
-        saveUsers();
-
-        const q = QUESTS.find(quest => quest.id === u.currentQuestId);
-        return interaction.reply({ content: `✅ Quest byl přeskočen! Tvůj nový úkol:\n**${q ? q.desc : "Neznámý"}**`, ephemeral: true });
+    let luckMult = 1;
+    let cloverMsg = "";
+    if (primary.entry.boosts.clover > 0) {
+      primary.entry.boosts.clover -= 1;
+      saveTokens(tokens);
+      luckMult = 2;
+      cloverMsg = "\n*(🍀 Použit Čtyřlístek štěstí — dvojnásobná šance na DLC a zlaté!)*";
     }
 
-    if (interaction.commandName === "odmeny") {
-        const embed = new EmbedBuilder()
-            .setTitle("🎁 Přehled denních odměn & šancí")
-            .setDescription("Každý den se losuje náhodný cíl a odměna:\n\n🎨 **25%** - 3x Paint Job (50-150 zakázek)\n🚚 **15%** - 3x Trailer / Tuning Pack (250 zakázek)\n🗺️ **5%** - 1x Mapové DLC do 8,99 EUR (500 zakázek)\n🚚 **30%** - 1x Trailer / Tuning Pack (100-150 zakázek)\n🎨 **25%** - 1x Paint Job (50 zakázek)")
-            .setColor(EVENT_COLOR);
-        return interaction.reply({ embeds: [embed] });
-    }
+    const roll = Math.random() * 100;
+    const adminPing = ADMIN_ROLE_ID ? `<@&${ADMIN_ROLE_ID}>` : "**@Admin**";
+    let c = 0, resultText = "", isDlcWin = false;
 
-    if (interaction.commandName === "leaderboard") {
-        const kategorie = interaction.options.getString("kategorie");
-        const sorted = Object.values(usersDb)
-            .filter(u => !u.id.startsWith("UNLINKED_") && u.id !== "null" && u.tbName && u.tbName !== "null")
-            .sort((a, b) => {
-                if (kategorie === "xp") return (b.xp || 0) - (a.xp || 0);
-                if (kategorie === "km") return (b.km || 0) - (a.km || 0);
-                if (kategorie === "jobs") return (b.eventJobs || 0) - (a.eventJobs || 0);
-                if (kategorie === "quests") return (b.completedQuests || 0) - (a.completedQuests || 0);
-                return 0;
-            });
-
-        if (sorted.length === 0) return interaction.reply({ content: "Žebříček je zatím prázdný.", ephemeral: true });
-
-        const ITEMS_PER_PAGE = 10;
-        const totalPages = Math.ceil(sorted.length / ITEMS_PER_PAGE);
-        let currentPage = 0;
-
-        const generateEmbed = (page) => {
-            const start = page * ITEMS_PER_PAGE;
-            const end = start + ITEMS_PER_PAGE;
-            const currentItems = sorted.slice(start, end);
-
-            let desc = "";
-            currentItems.forEach((u, index) => {
-                let val = "";
-                if (kategorie === "xp") val = `${u.xp || 0} XP`;
-                if (kategorie === "km") val = `${u.km || 0} km`;
-                if (kategorie === "jobs") val = `${u.eventJobs || 0} zakázek`;
-                if (kategorie === "quests") val = `${u.completedQuests || 0} questů`;
-                desc += `${start + index + 1}. **${u.tbName}** - ${val}\n`;
-            });
-
-            return new EmbedBuilder()
-                .setTitle(`🏆 Žebříček - ${kategorie.toUpperCase()}`)
-                .setDescription(desc)
-                .setColor(EVENT_COLOR)
-                .setFooter({ text: `Strana ${page + 1} z ${totalPages} | Celkem hráčů: ${sorted.length}` });
-        };
-
-        const generateButtons = (page) => {
-            return new ActionRowBuilder().addComponents(
-                new ButtonBuilder()
-                    .setCustomId('lb_prev')
-                    .setLabel('◀ Předchozí')
-                    .setStyle(ButtonStyle.Primary)
-                    .setDisabled(page === 0),
-                new ButtonBuilder()
-                    .setCustomId('lb_next')
-                    .setLabel('Další ▶')
-                    .setStyle(ButtonStyle.Primary)
-                    .setDisabled(page === totalPages - 1)
-            );
-        };
-
-        const response = await interaction.reply({
-            embeds: [generateEmbed(currentPage)],
-            components: totalPages > 1 ? [generateButtons(currentPage)] : [],
-            fetchReply: true
-        });
-
-        if (totalPages > 1) {
-            const collector = response.createMessageComponentCollector({ componentType: ComponentType.Button, time: 60000 });
-
-            collector.on('collect', async i => {
-                if (i.user.id !== interaction.user.id) {
-                    return i.reply({ content: "❌ Toto stránkování patří jinému uživateli. Použij příkaz /leaderboard sám za sebe.", ephemeral: true });
-                }
-
-                if (i.customId === 'lb_prev') currentPage--;
-                else if (i.customId === 'lb_next') currentPage++;
-
-                await i.update({
-                    embeds: [generateEmbed(currentPage)],
-                    components: [generateButtons(currentPage)]
-                });
-            });
-
-            collector.on('end', () => {
-                const disabledRow = new ActionRowBuilder().addComponents(
-                    new ButtonBuilder().setCustomId('lb_prev').setLabel('◀ Předchozí').setStyle(ButtonStyle.Primary).setDisabled(true),
-                    new ButtonBuilder().setCustomId('lb_next').setLabel('Další ▶').setStyle(ButtonStyle.Primary).setDisabled(true)
-                );
-                interaction.editReply({ components: [disabledRow] }).catch(() => {});
-            });
-        }
-        return;
-    }
-
-    if (interaction.commandName === "test-cteni") {
-        const text = interaction.options.getString("text");
-        const fakeEmbed = {
-            author: { name: "Test" },
-            description: text,
-            fields: []
-        };
-        const jobData = extractJobDataFromEmbed(fakeEmbed);
-        if (!jobData) return interaction.reply({ content: "❌ Bot v textu nenašel platná data zakázky (nebo je menší než 50 km).", ephemeral: true });
-
-        let isEventRoute = false;
-        if (systemDb.currentDay > 0 && systemDb.currentDay <= ROUTES.length) {
-            const route = ROUTES[systemDb.currentDay - 1];
-            const allowedCargos = route.cargos.map(normalizeStr);
-            const isEventCargo = allowedCargos.some(c => jobData.cargo.includes(c) || c.includes(jobData.cargo));
-            const isStart = getCityBase(jobData.rawOrigin) === getCityBase(route.start);
-            const isDest = getCityBase(jobData.rawDest) === getCityBase(route.end);
-            isEventRoute = isEventCargo && isStart && isDest;
-        }
-
-        const embed = new EmbedBuilder()
-            .setTitle("🛠️ (DEV) Výsledek testu čtení")
-            .addFields(
-                { name: "🚚 Tahač", value: jobData.rawTruck, inline: true },
-                { name: "📦 Náklad", value: jobData.rawCargo, inline: true },
-                { name: "📏 Vzdálenost", value: `${jobData.km} km`, inline: true },
-                { name: "🏁 Trasa", value: `${jobData.rawOrigin} → ${jobData.rawDest}`, inline: false },
-                { name: "🎯 Eventová?", value: isEventRoute ? "✅ ANO (100 XP)" : "❌ NE (50 XP)", inline: false }
-            )
-            .setColor(0x00FF00);
-
-        return interaction.reply({ embeds: [embed], ephemeral: true });
-    }
-
-    if (interaction.commandName === "dev-override") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) {
-            return interaction.reply({ content: "❌ Na tento příkaz nemáš práva.", ephemeral: true });
-        }
-        isDevMode = !isDevMode;
-        return interaction.reply({ content: `🛠️ Testovací režim (DEV): **${isDevMode ? "ZAPNUTO" : "VYPNUTO"}**.`, ephemeral: true });
-    }
-
-    if (interaction.commandName === "dev-create-backup") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) {
-            return interaction.reply({ content: "❌ Na tento příkaz nemáš práva.", ephemeral: true });
-        }
-        await interaction.deferReply({ ephemeral: true });
-        const success = await createBackup();
-        if (success) {
-            return interaction.editReply("✅ **Manuální záloha byla úspěšně vytvořena!**");
-        } else {
-            return interaction.editReply("❌ **Chyba při vytváření zálohy.** Zkontroluj konzoli.");
-        }
-    }
-
-    if (interaction.commandName === "dev-fetch-backup") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) {
-            return interaction.reply({ content: "❌ Na tento příkaz nemáš práva.", ephemeral: true });
-        }
-        await interaction.deferReply({ ephemeral: true });
-        try {
-            const backup = await fetchBackupFromDiscord();
-            if (!backup || (!backup.users && !backup.system)) {
-                return interaction.editReply("❌ Nepodařilo se najít žádnou platnou zálohu v backup kanálu.");
-            }
-            let msg = "✅ **Záloha úspěšně načtena z Discordu!**\n\n";
-            if (backup.users) { usersDb = backup.users; saveUsers(); msg += `📦 **users_db.json** - načteno ${Object.keys(usersDb).length} uživatelů\n`; }
-            
-            if (backup.system) {
-                systemDb = { ...systemDb, ...backup.system };
-                saveSystem();
-                msg += `⚙️ **system_db.json** - načten stav (den ${systemDb.currentDay}), Odměna z databáze zachována: **${systemDb.currentDailyRewardText}**\n`;
-            }
-            msg += `\n🕐 Čas zálohy: ${new Date(backup.timestamp).toLocaleString('cs-CZ')}`;
-            if (systemDb.currentDay > 0) { await updateCommunityProgressBar(false); await announceSecretCityWordle(); }
-            return interaction.editReply(msg);
-        } catch (error) {
-            return interaction.editReply(`❌ Chyba: ${error.message}`);
-        }
-    }
-
-    if (interaction.commandName === "dev-reprocess") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) return interaction.reply({ content: "❌ Na tento příkaz nemáš práva.", ephemeral: true });
-        await interaction.deferReply({ ephemeral: true });
-        const channelId = interaction.options.getString("kanal");
-        const targetChannel = await client.channels.fetch(channelId).catch(() => null);
-        if (!targetChannel) return interaction.editReply("❌ Kanál nebyl nalezen.");
-
-        let processedCount = 0, validCount = 0, duplicateCount = 0;
-        await interaction.editReply("⏳ Stahuji zprávy z kanálu bez limitu až k počátku eventu...");
-        try {
-            const allMessages = await fetchAllEventMessages(targetChannel);
-            await interaction.editReply(`⏳ Zpracovávám ${allMessages.length} nalezených zpráv...`);
-            
-            for (const msg of allMessages) {
-                if (msg.embeds.length > 0) {
-                    const result = await processJobMessage(msg, true);
-                    processedCount++;
-                    if (result.status === 'added') validCount++;
-                    if (result.status.startsWith('duplicate')) duplicateCount++;
-                }
-            }
-            return interaction.editReply(`✅ Zpětná analýza dokončena!\n\n📊 **Statistiky:**\n📝 Zkontrolováno: **${processedCount}**\n✅ Nově uznaných: **${validCount}**\n🔄 Duplicitních: **${duplicateCount}**\n💾 Data uložena.`);
-        } catch (error) { return interaction.editReply(`❌ Chyba: ${error.message}`); }
-    }
-
-    if (interaction.commandName === "fullanalyze") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) {
-            return interaction.reply({ content: "❌ Na tento příkaz nemáš práva.", ephemeral: true });
-        }
-
-        await interaction.deferReply({ ephemeral: true });
-        
-        try {
-            await interaction.editReply("💾 Vytvářím zálohu před resetem...");
-            await createBackup();
-            
-            const savedSettings = {
-                currentDay: systemDb.currentDay,
-                currentDailyRewardText: systemDb.currentDailyRewardText,
-                currentDailyGoal: systemDb.currentDailyGoal,
-                secretCity: systemDb.secretCity,
-                secretCityRevealed: systemDb.secretCityRevealed,
-                nextSecretCityResetUnix: systemDb.nextSecretCityResetUnix,
-                secretCityGeneratedUnix: systemDb.secretCityGeneratedUnix,
-                secretExplorerUserId: systemDb.secretExplorerUserId,
-                goalReachedAnnounced: systemDb.goalReachedAnnounced
-            };
-            
-            await interaction.editReply("🗑️ Nuluji statistiky a čistím špatné linky (propojení správných nicků zůstává)...");
-            
-            let autoUnlinkedCount = 0;
-            
-            for (const userId in usersDb) {
-                const u = usersDb[userId];
-                
-                if (u.tbName && /^\d{17,20}$/.test(u.tbName.trim())) {
-                    if (u.processedJobs && u.processedJobs.length > 0) {
-                        systemDb.globalProcessedJobs = systemDb.globalProcessedJobs.filter(id => !u.processedJobs.includes(id));
-                    }
-                    if (u.recentJobHashes && u.recentJobHashes.length > 0) {
-                        systemDb.globalJobHashes = systemDb.globalJobHashes.filter(hash => !u.recentJobHashes.includes(hash));
-                    }
-                    delete usersDb[userId];
-                    autoUnlinkedCount++;
-                    continue;
-                }
-
-                u.xp = 0;
-                u.km = 0;
-                u.eventJobs = 0;
-                u.processedJobs = [];
-                u.recentJobHashes = [];
-                u.completedRoutesDays = [];
-                u.uniqueQuestsCompleted = [];
-                u.completedQuests = 0;
-                u.questProgress = 0;
-                u.lastQuestSkip = 0;
-            }
-            
-            systemDb.communityJobsToday = 0;
-            systemDb.hhActiveUntil = 0;
-            systemDb.hhCountToday = 0;
-            systemDb.hhMessageId = null;
-            systemDb.hunterDneDay = 0;
-            systemDb.hunterDneUserId = null;
-            systemDb.globalProcessedJobs = [];
-            systemDb.globalJobHashes = [];
-            systemDb.eventClosedAnnounced = false;
-            
-            systemDb.currentDay = savedSettings.currentDay || systemDb.currentDay || 1;
-            systemDb.currentDailyRewardText = savedSettings.currentDailyRewardText || "";
-            systemDb.currentDailyGoal = savedSettings.currentDailyGoal || 0;
-            systemDb.secretCity = savedSettings.secretCity || systemDb.secretCity || "";
-            systemDb.secretCityRevealed = savedSettings.secretCityRevealed || systemDb.secretCityRevealed || [];
-            systemDb.secretCityFoundBy = null; 
-            systemDb.nextSecretCityResetUnix = savedSettings.nextSecretCityResetUnix || systemDb.nextSecretCityResetUnix || 0;
-            systemDb.secretCityGeneratedUnix = savedSettings.secretCityGeneratedUnix || 0;
-            systemDb.secretExplorerUserId = savedSettings.secretExplorerUserId || systemDb.secretExplorerUserId || null;
-            systemDb.goalReachedAnnounced = savedSettings.goalReachedAnnounced || false;
-            
-            saveUsers();
-            saveSystem();
-            
-            let totalProcessed = 0, totalValid = 0, totalDuplicates = 0;
-            
-            for (const channelId of [CH_JOBS_1, CH_JOBS_2]) {
-                await interaction.editReply(`📥 Stahuji VŠECHNY zprávy z kanálu ${channelId} od 17. července (to může trvat)...`);
-                const targetChannel = await client.channels.fetch(channelId).catch(() => null);
-                if (!targetChannel) continue;
-                
-                const allMessages = await fetchAllEventMessages(targetChannel);
-                
-                await interaction.editReply(`⚙️ Zpracovávám ${allMessages.length} zpráv z kanálu ${channelId}...`);
-                
-                for (const msg of allMessages) {
-                    if (msg.embeds.length > 0) {
-                        const result = await processJobMessage(msg, true);
-                        totalProcessed++;
-                        if (result.status === 'added') totalValid++;
-                        if (result.status.startsWith('duplicate')) totalDuplicates++;
-                    }
-                }
-            }
-            
-            if (systemDb.currentDay > 0) {
-                await updateCommunityProgressBar(false);
-            }
-            if (systemDb.secretCity && !systemDb.secretCityFoundBy) {
-                await announceSecretCityWordle();
-            }
-
-            // Hromadné fyzické přidělení rolí na Discordu na konci analýzy
-            await transferRole(GUILD_ID, ROLE_SECRET_EXPLORER, systemDb.secretExplorerUserId);
-            await transferRole(GUILD_ID, ROLE_HUNTER_DNE, systemDb.hunterDneUserId);
-            
-            const linkedUsers = Object.values(usersDb).filter(u => !u.id?.startsWith?.('UNLINKED_') && u.id !== "null");
-            for (const u of linkedUsers) {
-                await checkMilestoneRoles(u.id);
-            }
-
-            const totalXP = linkedUsers.reduce((sum, u) => sum + (u.xp || 0), 0);
-            const totalKm = linkedUsers.reduce((sum, u) => sum + (u.km || 0), 0);
-            const totalJobs = linkedUsers.reduce((sum, u) => sum + (u.eventJobs || 0), 0);
-            
-            return interaction.editReply(
-                `✅ **Kompletní neomezený přepočet dokončen!**\n\n` +
-                `📊 **Celkové statistiky:**\n` +
-                `📝 Zkontrolováno zpráv: **${totalProcessed}**\n` +
-                `✅ Uznaných zakázek: **${totalValid}**\n` +
-                `🔄 Duplicitních: **${totalDuplicates}**\n\n` +
-                `👥 **Hráči:**\n` +
-                `🔗 Propojených účtů: **${linkedUsers.length}** (zachováno)\n` +
-                `🧹 Automaticky smazáno chybných linků: **${autoUnlinkedCount}**\n` +
-                `⭐ Celkem XP: **${totalXP}**\n` +
-                `🚚 Celkem km: **${totalKm}**\n` +
-                `📦 Celkem zakázek: **${totalJobs}**\n\n` +
-                `📅 Aktuální den: **${systemDb.currentDay}**\n` +
-                `🎯 Komunitní cíl: **${systemDb.communityJobsToday}** / **${systemDb.currentDailyGoal || '?'}** zakázek\n` +
-                `🎁 Dnešní odměna: **${systemDb.currentDailyRewardText || '?'}**\n\n` +
-                `💾 Nové bezedné čtení započítalo i ty nejstarší zprávy.`
-            );
-            
-        } catch (error) {
-            console.error('❌ Chyba při fullanalyze:', error);
-            return interaction.editReply(`❌ **Chyba:** ${error.message}\n\nZkuste obnovit data ze zálohy pomocí \`/dev-fetch-backup\`.`);
-        }
-    }
-
-    if (interaction.commandName === "admin-restore") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) return interaction.reply({ content: "❌ Na tento příkaz nemáš práva.", ephemeral: true });
-        await interaction.deferReply({ ephemeral: true });
-        const usersFile = interaction.options.getAttachment("users_db");
-        const systemFile = interaction.options.getAttachment("system_db");
-        if (!usersFile && !systemFile) return interaction.editReply("❌ Nebyl nahrán žádný soubor k obnově.");
-        let msg = "";
-        try {
-            if (usersFile) {
-                const res = await fetch(usersFile.url); const data = await res.json();
-                usersDb = data; saveUsers(); msg += "✅ `users_db.json` obnovena.\n";
-            }
-            if (systemFile) {
-                const res = await fetch(systemFile.url); const data = await res.json();
-                systemDb = data;
-                saveSystem(); msg += `✅ \`system_db.json\` obnovena. (Odměna zachována: ${systemDb.currentDailyRewardText})\n`;
-                await updateCommunityProgressBar(false); await announceSecretCityWordle();
-            }
-            msg += "\n💡 Pro zpětné doplnění zakázek a fixnutí paměti teď použij příkaz `/fullanalyze`.";
-            return interaction.editReply(msg);
-        } catch (error) { return interaction.editReply(`❌ Chyba: ${error.message}`); }
-    }
-
-    if (interaction.commandName === "admin-unlink") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) return interaction.reply({ content: "❌ Nemáš práva.", ephemeral: true });
-        
-        await interaction.deferReply({ ephemeral: true });
-        const targetUser = interaction.options.getUser("hrac");
-        
-        if (usersDb[targetUser.id]) { 
-            const u = usersDb[targetUser.id];
-            if (u.processedJobs && u.processedJobs.length > 0) {
-                systemDb.globalProcessedJobs = systemDb.globalProcessedJobs.filter(id => !u.processedJobs.includes(id));
-            }
-            if (u.recentJobHashes && u.recentJobHashes.length > 0) {
-                systemDb.globalJobHashes = systemDb.globalJobHashes.filter(hash => !u.recentJobHashes.includes(hash));
-            }
-            
-            saveSystem();
-            delete usersDb[targetUser.id]; 
-            saveUsers(); 
-            
-            return interaction.editReply({ content: `✅ Záznam hráče **${targetUser.username}** byl vymazán.\n🔄 Jeho předchozí zakázky byly uvolněny z paměti duplikátů a po novém linknutí půjdou znovu úspěšně načíst!` }); 
-        }
-        return interaction.editReply({ content: `❌ Uživatel **${targetUser.username}** nemá profil.` });
-    }
-
-    if (interaction.commandName === "admin-link") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) return interaction.reply({ content: "❌ Nemáš práva.", ephemeral: true });
-        const targetUser = interaction.options.getUser("hrac");
-        const nick = interaction.options.getString("nick");
-        if (/^\d{17,20}$/.test(nick.trim())) {
-            return interaction.reply({ content: "❌ **Chyba:** Snažíš se jako nick zadat Discord ID. Zadej čistý text.", ephemeral: true });
-        }
-        await performLinkAndRecovery(interaction, targetUser, nick);
-        return;
-    }
-
-    if (interaction.commandName === "admin-addxp") {
-        if (!interaction.member.permissions.has(PermissionFlagsBits.Administrator)) return interaction.reply({ content: "❌ Nemáš práva.", ephemeral: true });
-        const targetUser = interaction.options.getUser("hrac");
-        const xpToAdd = interaction.options.getInteger("xp");
-        const u = getUser(targetUser.id, targetUser.username); u.xp += xpToAdd; saveUsers();
-        await checkMilestoneRoles(targetUser.id);
-        return interaction.reply({ content: `✅ Hráči **${u.tbName}** upraveno XP o **${xpToAdd}**. Nyní: **${u.xp} XP**.`, ephemeral: true });
-    }
-});
-
-// ─────────────────────────────────────────────
-// READY EVENT (BEZPEČNÝ START & DEPLOY)
-// ─────────────────────────────────────────────
-client.on("ready", async () => {
-    console.log(`✅ Bot úspěšně běží jako ${client.user.tag}`);
-
-    console.log("📥 Zkouším stáhnout zálohu z Discordu (Deploy Recovery)...");
-    const backup = await fetchBackupFromDiscord();
-    if (backup && (backup.users || backup.system)) {
-        if (backup.users) {
-            usersDb = backup.users;
-            if (usersDb['null']) delete usersDb['null'];
-        }
-        if (backup.system) {
-            systemDb = { ...systemDb, ...backup.system };
-        }
-        saveUsers();
-        saveSystem();
-        console.log("✅ Data obnovena ze zálohy na Discordu.");
+    if (roll < (c += 0.5 * luckMult)) {
+      resultText = `🗺️ **JACKPOT! Vyhrál jsi MAPOVÉ DLC!** ${adminPing}`;
+      isDlcWin = true;
+    } else if (roll < (c += 1.0 * luckMult)) {
+      resultText = `🔧 **VELKÁ VÝHRA! Vyhrál jsi TUNING PACK!** ${adminPing}`;
+      isDlcWin = true;
+    } else if (roll < (c += 3.0 * luckMult)) {
+      resultText = `🎨 **VÝHRA! Vyhrál jsi PAINT JOB DLC!** ${adminPing}`;
+      isDlcWin = true;
+    } else if (roll < (c += 0.5 * luckMult)) {
+      addTokens(primary.tbName, 0, 10);
+      await tryAssignGoldRoleForTb(primary.tbName);
+      resultText = `🥇 **EXTRÉMNÍ ŠTĚSTÍ! Vyhrál jsi 10 zlatých žetonů!**`;
+    } else if (roll < (c += 1.5 * luckMult)) {
+      addTokens(primary.tbName, 0, 5);
+      await tryAssignGoldRoleForTb(primary.tbName);
+      resultText = `🥇 **PARÁDA! Vyhrál jsi 5 zlatých žetonů!**`;
+    } else if (roll < (c += 6.0 * luckMult)) {
+      addTokens(primary.tbName, 0, 1);
+      await tryAssignGoldRoleForTb(primary.tbName);
+      resultText = `🥇 **Pěkně! Vyhrál jsi 1 zlatý žeton!**`;
+    } else if (roll < (c += 7.5)) {
+      addTokens(primary.tbName, 25, 0);
+      resultText = `🥈 **Polovina zpět!** Vyhrál jsi **25 stříbrných žetonů**.`;
+    } else if (roll < (c += 25.0)) {
+      addTokens(primary.tbName, 10, 0);
+      resultText = `🥈 **Cena útěchy!** Vyhrál jsi **10 stříbrných žetonů**.`;
     } else {
-        console.log("⚠️ Discord záloha nenalezena, zkouším načíst lokální soubory.");
-        loadDatabases();
+      resultText = `🪨 **Uhlí od čerta!** Tentokrát to nevyšlo, zkus to příště.`;
     }
 
+    await interaction.reply({
+      content: `🎡 **Kolo štěstí** — ${interaction.user} zatočil za **${SPIN_COST} 🥈**:\n\n${resultText}${cloverMsg}\n\nAktuální stav: 🥇 **${primary.entry.gold}** | 🥈 **${primary.entry.silver}**`
+    });
+    if (isDlcWin) await sendEventLog(`🎉 **VÝHRA DLC NA KOLE ŠTĚSTÍ!** ${interaction.user} vytočil: ${resultText}`);
+    return;
+  }
+
+  if (interaction.commandName === "obchod") {
+    const desc = Object.values(SHOP_ITEMS)
+      .map(item => `**${item.name}** — **${item.price} 🥈**\n${item.desc}`)
+      .join('\n\n') +
+      `\n\n**🎁 Vánoční dárek kolegovi** — **15 🥈**\nPošli přes \`/darek @uzivatel\` náhodný dárek (10–25 🥈 nebo 1 🥇).`;
+
+    return interaction.reply({
+      embeds: [{ title: "🛒 Vánoční obchod 2026", description: desc + "\n\n*Pro nákup použij příkaz `/koupit`.*", color: BRAND_COLOR }]
+    });
+  }
+
+  if (interaction.commandName === "koupit") {
+    const itemId = interaction.options.getString("polozka");
+    const item = SHOP_ITEMS[itemId];
+    const primary = getPrimaryTbForDiscordUser(interaction.user.id);
+
+    if (!primary) return interaction.reply({ content: "❌ Nejdřív si propoj účet přes `/link`.", ephemeral: true });
+    if (primary.entry.silver < item.price) {
+      return interaction.reply({ content: `❌ Nemáš dostatek stříbrných. **${item.name}** stojí **${item.price} 🥈**, máš **${primary.entry.silver} 🥈**.`, ephemeral: true });
+    }
+
+    if (itemId === 'trucker_role') {
+      if (!XMAS_TRUCKER_ROLE_ID) return interaction.reply({ content: "❌ Role Vánoční Trucker 26 zatím není nastavena v konfiguraci bota.", ephemeral: true });
+      try {
+        const member = await interaction.guild.members.fetch(interaction.user.id);
+        if (member.roles.cache.has(XMAS_TRUCKER_ROLE_ID)) return interaction.reply({ content: "ℹ️ Roli **🎅 Vánoční Trucker 26** už máš!", ephemeral: true });
+        await member.roles.add(XMAS_TRUCKER_ROLE_ID, 'Zakoupeno ve vánočním obchodě za 50 stříbrných');
+      } catch (err) {
+        return interaction.reply({ content: `❌ Nepodařilo se přidělit roli: ${err.message}`, ephemeral: true });
+      }
+    }
+
+    addTokens(primary.tbName, -item.price, 0);
+    if (itemId === 'zimni_pneu') {
+      primary.entry.boosts.winterTiresUntil = Math.max(primary.entry.boosts.winterTiresUntil, Date.now()) + 24 * 60 * 60 * 1000;
+    } else if (itemId === 'sane') primary.entry.boosts.lateSleigh += 1;
+    else if (itemId === 'ctyrlistek') primary.entry.boosts.clover += 1;
+    else if (itemId === 'talisman') primary.entry.boosts.talisman += 1;
+    saveTokens(tokens);
+
+    return interaction.reply({ content: `✅ ${interaction.user} koupil **${item.name}** za **${item.price} 🥈**!\nZbývá ti: **${primary.entry.silver} 🥈**.` });
+  }
+
+  if (interaction.commandName === "darek") {
+    const GIFT_COST = 15;
+    const targetUser = interaction.options.getUser("uzivatel");
+    if (targetUser.id === interaction.user.id) return interaction.reply({ content: "❌ Nemůžeš poslat dárek sám sobě!", ephemeral: true });
+
+    const sender = getPrimaryTbForDiscordUser(interaction.user.id);
+    const receiver = getPrimaryTbForDiscordUser(targetUser.id);
+    if (!sender) return interaction.reply({ content: "❌ Nejdřív si propoj účet přes `/link`.", ephemeral: true });
+    if (!receiver) return interaction.reply({ content: `❌ Uživatel ${targetUser} nemá propojený účet.`, ephemeral: true });
+    if (sender.entry.silver < GIFT_COST) return interaction.reply({ content: `❌ Dárek stojí **${GIFT_COST} 🥈**, máš **${sender.entry.silver} 🥈**.`, ephemeral: true });
+
+    addTokens(sender.tbName, -GIFT_COST, 0);
+    let giftText = "";
+    if (Math.random() < 0.20) {
+      addTokens(receiver.tbName, 0, 1);
+      await tryAssignGoldRoleForTb(receiver.tbName);
+      giftText = `**1 🥇 zlatý žeton**`;
+    } else {
+      const silverGift = Math.floor(Math.random() * 16) + 10;
+      addTokens(receiver.tbName, silverGift, 0);
+      giftText = `**${silverGift} 🥈 stříbrných žetonů**`;
+    }
+
+    return interaction.reply({ content: `🎁 **Vánoční dárek!**\n${interaction.user} poslal dárek uživateli ${targetUser} — uvnitř bylo ${giftText}!` });
+  }
+
+  if (interaction.commandName === "preview") {
+    const day = interaction.options.getInteger("den");
+    const route = ROUTES.find(r => r.day === day);
+    if (!route) return interaction.reply({ content: `❌ Nemám data pro den ${day}.`, ephemeral: true });
+    return interaction.reply({ content: `🧪 Náhled dne ${day}:`, embeds: [buildEmbed(route, "ACTIVE")], components: buildButton(route), ephemeral: true });
+  }
+
+  if (interaction.commandName === "leaderboard") {
+    const page = interaction.options.getInteger("strana") ?? 1;
+    const type = interaction.options.getString("typ") ?? "tokens";
+    const entries = Object.entries(tokens);
+    if (entries.length === 0) return interaction.reply({ content: `📉 Zatím nikdo nezískal žádné žetony.` });
+
+    const sorted = entries.sort(([, a], [, b]) => {
+      if (type === "km") {
+        const diff = ((b.stats?.totalKm) || 0) - ((a.stats?.totalKm) || 0);
+        return diff !== 0 ? diff : b.gold - a.gold;
+      }
+      if (type === "jobs") {
+        const diff = ((b.stats?.totalJobs) || 0) - ((a.stats?.totalJobs) || 0);
+        return diff !== 0 ? diff : b.gold - a.gold;
+      }
+      if (b.gold !== a.gold) return b.gold - a.gold;
+      return ((b.stats?.totalKm) || 0) - ((a.stats?.totalKm) || 0);
+    });
+
+    const pageSize = 10;
+    const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+    if (page > totalPages) return interaction.reply({ content: `❌ Maximální strana je **${totalPages}**.`, ephemeral: true });
+
+    const startIndex = (page - 1) * pageSize;
+    const lines = sorted.slice(startIndex, startIndex + pageSize).map(([tbName, data], i) => {
+      const label = data.discordId ? `<@${data.discordId}>` : tbName;
+      if (type === "km") return `**${startIndex + i + 1}.** ${label} — 🧭 **${data.stats?.totalKm || 0} km**`;
+      if (type === "jobs") return `**${startIndex + i + 1}.** ${label} — 🚚 **${data.stats?.totalJobs || 0} zakázek**`;
+      return `**${startIndex + i + 1}.** ${label} — 🥇 **${data.gold}**`;
+    });
+
+    let title = "🏆 Žebříček řidičů podle zlatých žetonů";
+    if (type === "km") title = "🏆 Žebříček řidičů podle kilometrů";
+    if (type === "jobs") title = "🏆 Žebříček řidičů podle počtu zakázek";
+
+    return interaction.reply({
+      content: `🏁 Žebříček vyžádal: ${interaction.user}`,
+      embeds: [{ title, description: lines.join("\n"), footer: { text: `Strana ${page} / ${totalPages}` }, color: BRAND_COLOR }]
+    });
+  }
+
+  if (interaction.commandName === "link") {
+    const tbNick = interaction.options.getString("tb_nick").trim();
+    if (/^\d{17,20}$/.test(tbNick)) {
+      return interaction.reply({ content: "❌ Zadal jsi Discord ID! Napiš svůj přesný textový nick z TrucksBooku / TruckyApp.", ephemeral: true });
+    }
+    const entry = ensureTbEntry(tbNick);
+    if (entry.discordId && entry.discordId !== interaction.user.id) {
+      return interaction.reply({ content: `⛔ Nick **${entry.tbName}** je už propojený s jiným účtem.`, ephemeral: true });
+    }
+    entry.discordId = interaction.user.id;
+    saveTokens(tokens);
+    await tryAssignGoldRoleForTb(entry.tbName);
+    return interaction.reply({ content: `✅ Propojil jsem tvůj Discord účet s nickem **${entry.tbName}**.`, ephemeral: true });
+  }
+
+  if (interaction.commandName === "admin-link") {
+    const user = interaction.options.getUser("uzivatel");
+    const tbNick = interaction.options.getString("tb_nick").trim();
+    const entry = ensureTbEntry(tbNick);
+    entry.discordId = user.id;
+    saveTokens(tokens);
+    await tryAssignGoldRoleForTb(entry.tbName);
+    return interaction.reply({ content: `✅ Propojil jsem ${user} s nickem **${entry.tbName}**.` });
+  }
+
+  if (interaction.commandName === "unlink") {
+    const tbNick = interaction.options.getString("tb_nick").trim();
+    const existingKey = findExistingTbKey(tbNick);
+    if (!existingKey) return interaction.reply({ content: `❌ Nick **${tbNick}** neexistuje.`, ephemeral: true });
+    tokens[existingKey].discordId = null;
+    saveTokens(tokens);
+    return interaction.reply({ content: `✅ Odpojil jsem nick **${existingKey}**.`, ephemeral: true });
+  }
+
+  if (interaction.commandName === "publish_day") {
+    const day = interaction.options.getInteger("den");
+    const route = ROUTES.find(r => r.day === day);
+    if (!route) return interaction.reply({ content: `❌ Nemám data pro den ${day}.`, ephemeral: true });
+    config.channelId = interaction.channel.id;
+    const msg = await interaction.reply({
+      content: '@everyone',
+      embeds: [buildEmbed(route, "ACTIVE")],
+      components: buildButton(route),
+      allowedMentions: { parse: ['everyone'] },
+      fetchReply: true
+    });
+    config.messages[day] = msg.id;
+    config.lastPublishedDay = day;
+    saveConfig(config);
+    return;
+  }
+
+  if (interaction.commandName === "analyzovat" || interaction.commandName === "fullanalyze") {
+    const isFull = interaction.commandName === "fullanalyze";
+    await interaction.reply({
+      content: isFull ? "⚠️ Spouštím **FULL** analýzu obou kanálů (TB + TruckyApp) od nuly..." : "🔍 Spouštím inkrementální analýzu (TB + TruckyApp)...",
+      ephemeral: true
+    });
     try {
-        const rest = new REST({ version: '10' }).setToken(TOKEN);
-        await rest.put(Routes.applicationGuildCommands(CLIENT_ID, GUILD_ID), { body: commands });
-        console.log("✅ Slash příkazy zaregistrovány.");
-
-        const guild = client.guilds.cache.get(GUILD_ID);
-        if (guild) await guild.members.fetch();
-
-        sweepHappyHourMessages();
-
-        const scCh = await client.channels.fetch(CH_SECRET_CITY).catch(() => null);
-        if (scCh && systemDb.secretCity && !systemDb.secretCityFoundBy) {
-            await announceSecretCityWordle();
-        }
-
-        if (systemDb.currentDay > 0) {
-            await announceDailyRoute(systemDb.currentDay);
-        }
-
-        console.log("🎉 Bot je připraven a data jsou v bezpečí!");
-    } catch (error) {
-        console.error("❌ Chyba při inicializaci:", error);
+      const { scanned, rewarded, duplicates } = await runHistoryAnalysis(isFull);
+      await interaction.followUp({
+        content: `✅ Hotovo.\nProhlédnuto zpráv: **${scanned}**\nPřiděleno odměn: **${rewarded}**\nIgnorováno duplikátů: **${duplicates}**`,
+        ephemeral: true
+      });
+    } catch (err) {
+      console.error(err);
+      await interaction.followUp({ content: "❌ Chyba při analýze, koukni do logů.", ephemeral: true });
     }
+    return;
+  }
+
+  if (interaction.commandName === "admin-dump") {
+    const file = new AttachmentBuilder(Buffer.from(JSON.stringify(tokens, null, 2), 'utf8'), { name: `tokens-2026-${Date.now()}.json` });
+    return interaction.reply({ content: "📤 Záloha tokens.json:", files: [file], ephemeral: true });
+  }
+
+  if (interaction.commandName === "addpoints") {
+    const user = interaction.options.getUser("uzivatel");
+    const addGold = interaction.options.getInteger("zlate") || 0;
+    const addSilver = interaction.options.getInteger("stribrne") || 0;
+    const tbNickRaw = interaction.options.getString("tb_nick");
+
+    if (addGold === 0 && addSilver === 0) return interaction.reply({ content: "❌ Zadej alespoň počet zlatých nebo stříbrných.", ephemeral: true });
+
+    let tbNameToUse = null;
+    if (tbNickRaw) {
+      const entry = ensureTbEntry(tbNickRaw.trim());
+      entry.discordId = user.id;
+      saveTokens(tokens);
+      tbNameToUse = entry.tbName;
+    } else {
+      const primary = getPrimaryTbForDiscordUser(user.id);
+      if (!primary) return interaction.reply({ content: `❌ ${user} nemá propojený nick. Zadej parametr \`tb_nick\`.`, ephemeral: true });
+      tbNameToUse = primary.tbName;
+    }
+
+    addTokens(tbNameToUse, addSilver, addGold);
+    await tryAssignGoldRoleForTb(tbNameToUse);
+
+    return interaction.reply({
+      content: `✅ Upraveno pro ${user} (**${tbNameToUse}**): 🥇 **${addGold >= 0 ? '+' : ''}${addGold}**, 🥈 **${addSilver >= 0 ? '+' : ''}${addSilver}**.`
+    });
+  }
 });
 
 // ─────────────────────────────────────────────
-// START
+// LIVE LISTENER – TrucksBook + TruckyApp + Dedup + Boosty + Eventy + Konvoj
 // ─────────────────────────────────────────────
+client.on('messageCreate', async (message) => {
+  if (!JOB_CHANNELS.includes(message.channel.id)) return;
+  if (!message.embeds?.length) return;
+
+  const ts = message.createdTimestamp || Date.now();
+
+  for (const embed of message.embeds) {
+    const job = extractJobDataFromEmbed(embed);
+    if (!job) continue;
+
+    // 3vrstvá kontrola duplikátů (zpráva, job ID, 10min okno TB <-> TruckyApp)
+    const dupReason = isDuplicateJob(message.id, job.jobId, job.driver, job.rawOrigin, job.rawDest, ts);
+    if (dupReason) {
+      console.log(`[LIVE-DUP:${dupReason}] Přeskočeno pro ${job.driver} (${job.rawOrigin} -> ${job.rawDest})`);
+      continue;
+    }
+
+    const entry = ensureTbEntry(job.driver);
+    const match = findMatchingRoute(job.rawOrigin, job.rawDest, ts, entry);
+    if (!match) continue;
+
+    // Ihned označíme jako zpracované, aby souběžný webhook z druhé aplikace neprošel
+    markJobProcessed(message.id, job.jobId, entry.tbName, job.rawOrigin, job.rawDest, ts);
+
+    await tryAutoLinkTbToDiscord(entry.tbName);
+
+    if (match.usedLateSleigh) {
+      entry.boosts.lateSleigh -= 1;
+      saveTokens(tokens);
+      const uTag = entry.discordId ? `<@${entry.discordId}>` : `**${entry.tbName}**`;
+      await sendEventLog(`⏰ **Sáně na poslední chvíli!** ${uTag} využil prodloužené okno (+2h) a zakázka byla uznána!`);
+    }
+
+    const eventOutcome = await rollRoadEvent(entry.tbName, ts);
+    if (eventOutcome.invalidated) continue;
+
+    recordJobStats(entry.tbName, job.rawOrigin, job.rawDest, job.km);
+
+    let silverToAdd = match.route.silver;
+    const goldToAdd = match.route.gold;
+    if (entry.boosts.winterTiresUntil > ts && silverToAdd > 0) silverToAdd *= 2;
+
+    addTokens(entry.tbName, silverToAdd, goldToAdd);
+    await tryAssignGoldRoleForTb(entry.tbName);
+
+    const routeKey = buildRouteKey(job.rawOrigin, job.rawDest);
+    await checkConvoyBonus(entry.tbName, routeKey, ts);
+
+    console.log(`[LIVE] ${entry.tbName}: +${silverToAdd}🥈 +${goldToAdd}🥇 (${job.rawOrigin} ↔ ${job.rawDest})`);
+  }
+});
+
+// ─────────────────────────────────────────────
+// Advent – autoUpdate (každý den v 18:00 CET)
+// ─────────────────────────────────────────────
+async function autoUpdate() {
+  if (!config.channelId) return;
+  const channel = await client.channels.fetch(config.channelId);
+  const todaysDay = getTodaysDay(Date.now());
+  if (!todaysDay || config.lastPublishedDay === todaysDay) return;
+
+  const route = ROUTES.find(r => r.day === todaysDay);
+  if (!route) return;
+
+  const msg = await channel.send({
+    content: '@everyone',
+    embeds: [buildEmbed(route, "ACTIVE")],
+    components: buildButton(route),
+    allowedMentions: { parse: ['everyone'] }
+  });
+
+  config.messages[todaysDay] = msg.id;
+
+  const yesterday = todaysDay - 1;
+  if (config.messages[yesterday]) {
+    try {
+      const oldMsg = await channel.messages.fetch(config.messages[yesterday]);
+      const expiredRoute = ROUTES.find(r => r.day === yesterday);
+      if (expiredRoute) await oldMsg.edit({ embeds: [buildEmbed(expiredRoute, "EXPIRED")], components: [] });
+    } catch (e) {
+      console.warn("Nemohl jsem aktualizovat včerejší den:", e.message);
+    }
+  }
+
+  config.lastPublishedDay = todaysDay;
+  saveConfig(config);
+  console.log(`🔔 Publikován den ${todaysDay}.`);
+}
+
+// ─────────────────────────────────────────────
+// Start bota
+// ─────────────────────────────────────────────
+client.once("ready", () => {
+  console.log(`✅ Bot 2026 (TB + TruckyApp) přihlášen jako ${client.user.tag}`);
+  autoUpdate().catch(console.error);
+  setInterval(() => autoUpdate().catch(console.error), 60 * 1000);
+
+  setInterval(async () => {
+    try {
+      const { scanned, rewarded } = await runHistoryAnalysis(false);
+      if (rewarded > 0) console.log(`[AUTO-ANALYZE] Prohlédnuto ${scanned}, nových odměn: ${rewarded}.`);
+    } catch (err) {
+      console.error('[AUTO-ANALYZE] Chyba:', err);
+    }
+  }, 10 * 60 * 1000);
+});
+
+registerCommands();
 client.login(TOKEN);
