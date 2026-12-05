@@ -26,40 +26,43 @@ const TOKENS_PATH = path.join(__dirname, 'tokens.json');
 const PROCESSED_PATH = path.join(__dirname, 'processed.json');
 
 // ─────────────────────────────────────────────
-// ENV VARS & NASTAVENÍ SERVERU
+// NASTAVENÍ SERVERU (ID kanálů a rolí)
 // ─────────────────────────────────────────────
 const TOKEN = process.env.DISCORD_TOKEN;
 const CLIENT_ID = process.env.CLIENT_ID;
 const GUILD_ID = process.env.GUILD_ID;
 
 // Kanály pro zakázky (TrucksBook + TruckyApp)
-const CH_JOBS_1 = process.env.JOBS_CHANNEL_ID || '1149900706543833208';    // TrucksBook
-const CH_JOBS_2 = process.env.TRUCKY_CHANNEL_ID || '1392644970438983720';  // TruckyApp
+const CH_JOBS_1 = process.env.JOBS_CHANNEL_ID || '1149900706543833208';
+const CH_JOBS_2 = process.env.TRUCKY_CHANNEL_ID || '1392644970438983720';
 const JOB_CHANNELS = [CH_JOBS_1, CH_JOBS_2].filter(Boolean);
 
-// Trvalý TOP 25 žebříček & Pingiho obchod
-const LIVE_LEADERBOARD_CHANNEL_ID = process.env.LIVE_LEADERBOARD_CHANNEL_ID || '1576719446653800669';
-const SHOP_CHANNEL_ID = process.env.SHOP_CHANNEL_ID || '1576719387367575745';
+// Hlavní kanály eventu
+const DEFAULT_ROUTES_CHANNEL_ID = process.env.ROUTES_CHANNEL_ID || '1576719356895957012';      // Denní trasy
+const LIVE_LEADERBOARD_CHANNEL_ID = process.env.LIVE_LEADERBOARD_CHANNEL_ID || '1576719446653800669'; // TOP 25
+const SHOP_CHANNEL_ID = process.env.SHOP_CHANNEL_ID || '1576719387367575745';                  // Pingiho obchod
+const ADMIN_LOG_CHANNEL_ID = process.env.ADMIN_LOG_CHANNEL_ID || '1578905091602124910';        // Admin log
+const TICKET_CHANNEL_ID = process.env.TICKET_CHANNEL_ID || '1225533050616676544';              // Ticket kanál
 
-// Kanál pro veřejné hlášky z eventů na cestách a konvojů
-const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || null;
-
-// Admin log & Ticket kanál
-const ADMIN_LOG_CHANNEL_ID = process.env.ADMIN_LOG_CHANNEL_ID || '1578905091602124910';
-const TICKET_CHANNEL_ID = process.env.TICKET_CHANNEL_ID || '1225533050616676544';
+// Volitelné kanály z .env (doplň si na hostingu)
+const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || null;     // Hlášky Grinch/Santa/Konvoj
+const PINGI_QUIZ_CHANNEL_ID = process.env.PINGI_QUIZ_CHANNEL_ID || null;   // Kanál pro Pingiho otázky (každých 30 min)
 
 // Role
-const GOLD_ROLE_ID = process.env.GOLD_ROLE_ID || '1445291140348772372';          // Role za 5+ zlatých
-const XMAS_TRUCKER_ROLE_ID = process.env.XMAS_TRUCKER_ROLE_ID || '';             // Role "Vánoční Trucker 26" (50 🥈)
-const ADMIN_ROLE_ID = process.env.ADMIN_ROLE_ID || '1131740494356037756';        // Role pro ping při výhře DLC
+const GOLD_ROLE_ID = process.env.GOLD_ROLE_ID || '1445291140348772372';    // Role za 5+ zlatých
+const XMAS_TRUCKER_ROLE_ID = process.env.XMAS_TRUCKER_ROLE_ID || '';       // Role "Vánoční Trucker 26" (50 🥈)
+const ADMIN_ROLE_ID = process.env.ADMIN_ROLE_ID || '1131740494356037756';  // Ping role při výhře DLC
 
-// Volitelný obrázek tučňáka Pingiho do obchodu (vlož URL, pokud máš)
+// Obrázek tučňáka Pingiho (volitelné URL)
 const PINGI_THUMBNAIL_URL = '';
 
+// Herní hodnoty
 const BRAND_COLOR = 0xFF2C57;
 const CONVOY_WINDOW_MS = 5 * 60 * 1000;      // 5 minut rozestup pro Vánoční konvoj
 const CONVOY_BONUS_SILVER = 10;              // Odměna za konvoj
 const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;  // 10 minut křížová ochrana proti duplikátům (TB + TruckyApp)
+const GIFT_GAME_COST = 5;                    // Vstupné do Hledání dárků
+const PINGI_QUIZ_REWARD_SILVER = 5;          // Odměna za Pingiho otázku / přesmyčku
 
 // ─────────────────────────────────────────────
 // KOLO ŠTĚSTÍ – GIF, LIMITY FONDU & OBRÁZKY VÝHER
@@ -94,6 +97,7 @@ if (!GUILD_ID) console.warn('⚠️ GUILD_ID chybí.');
 const YEAR = 2026;
 const EVENT_START = Date.UTC(YEAR, 11, 6, 17, 0, 0); // 6.12.2026 18:00 CET = 17:00 UTC
 
+// Šablona pro 25 dní – až pošleš města a Imgur URL, jen to tu přepíšeme
 const ROUTES = Array.from({ length: 25 }, (_, i) => {
   const day = i + 1;
   return {
@@ -110,7 +114,7 @@ const ROUTES = Array.from({ length: 25 }, (_, i) => {
 });
 
 // ─────────────────────────────────────────────
-// PINGIHO OBCHOD – definice položek
+// PINGIHO OBCHOD – položky
 // ─────────────────────────────────────────────
 const SHOP_ITEMS = {
   zimni_pneu: {
@@ -149,6 +153,145 @@ const SHOP_ITEMS = {
     desc: 'Speciální vánoční role na Discordu.'
   }
 };
+
+// ─────────────────────────────────────────────
+// 100 VÁNOČNÍCH OTÁZEK + MĚSTA PRO PINGIHO
+// ─────────────────────────────────────────────
+const CHRISTMAS_QUESTIONS = [
+  { q: "Jaký symbol se má objevit po rozkrojení jablka na Štědrý den, aby znamenal zdraví?", a: ["hvězdička", "hvezda", "hvezdicka"] },
+  { q: "Jaké zvíře údajně uvidí ten, kdo se na Štědrý den celý den postí?", a: ["zlaté prasátko", "zlate prase", "prasatko", "prase"] },
+  { q: "Kolik svíček je na tradičním adventním věnci?", a: ["4", "čtyři", "ctyri"] },
+  { q: "Jaký kov se tradičně lije do vody na Štědrý večer pro věštění budoucnosti?", a: ["olovo"] },
+  { q: "Z čeho se vyrábí tradiční štědrovečerní lodičky se svíčkou?", a: ["ořech", "vlašský ořech", "skořápka", "skořápky", "vlassky orech", "orechova skorapka"] },
+  { q: "Pod jakou rostlinou se o Vánocích líbá?", a: ["jmelí", "jmeli"] },
+  { q: "Jak se jmenuje větev třešně, která se řeže 4. prosince a má do Vánoc vykvést?", a: ["barborka", "barborky"] },
+  { q: "Co si dávají lidé do peněženky ze štědrovečerního kapra pro dostatek peněz?", a: ["šupinu", "šupina", "supina", "supinu"] },
+  { q: "Který předmět hází svobodné dívky na Štědrý den přes rameno, aby zjistily, zda se vdají?", a: ["botu", "bota", "střevíc", "strevic", "pantofel"] },
+  { q: "Kdo podle české tradice nosí dětem dárky na Štědrý večer?", a: ["ježíšek", "jezisek"] },
+  { q: "Kterého prosince se slaví Štědrý den?", a: ["24", "24.", "24.12", "24.12.", "24. prosince"] },
+  { q: "Jak se nazývá první svátek vánoční (25. prosince)?", a: ["boží hod", "boží hod vánoční", "bozi hod", "bozi hod vanocni"] },
+  { q: "Kdo má svátek 26. prosince na druhý svátek vánoční?", a: ["štěpán", "stepan"] },
+  { q: "Kdy chodí v Česku Mikuláš s čertem a andělem (datum)?", a: ["5. prosince", "5.12", "5.12.", "5", "5."] },
+  { q: "Jaká liturgická barva je tradičně spojena s obdobím adventu?", a: ["fialová", "fialova"] },
+  { q: "Který svátek 6. ledna oficiálně ukončuje vánoční období?", a: ["tři králové", "tri kralove", "svátek tří králů"] },
+  { q: "Jaká jsou tři jména Tří králů?", a: ["kašpar melichar baltazar", "kaspar melichar baltazar"] },
+  { q: "Jak se nazývá mše, která se koná ze Štědrého dne na Boží hod?", a: ["půlnoční", "pulnocni", "půlnoční mše", "pulnocni mse"] },
+  { q: "Jak se jmenuje čtvrtá adventní neděle?", a: ["zlatá", "zlata", "zlatá neděle"] },
+  { q: "Jak se jmenuje první adventní neděle?", a: ["železná", "zelezna", "železná neděle"] },
+  { q: "Jak se jmenuje druhá adventní neděle?", a: ["bronzová", "bronzova", "bronzová neděle"] },
+  { q: "Jak se jmenuje třetí adventní neděle?", a: ["stříbrná", "stribrna", "stříbrná neděle"] },
+  { q: "Co znamená latinské slovo 'adventus'?", a: ["příchod", "prichod"] },
+  { q: "Jak se jmenuje malá dřevěná nebo papírová scéna narození Ježíše?", a: ["betlém", "betlem", "jesličky", "jeslicky"] },
+  { q: "Jaké tři dary přinesli Tři králové Ježíškovi?", a: ["zlato kadidlo myrha", "zlato myrha kadidlo"] },
+  { q: "Která ryba je nejtradičnější na českém štědrovečerním stole?", a: ["kapr", "kapra"] },
+  { q: "Jaká příloha se v Česku nejčastěji podává ke smaženému kaprovi?", a: ["bramborový salát", "bramborovy salat", "salat"] },
+  { q: "Jak se jmenuje tradiční staročeské vánoční jídlo z krup a hub?", a: ["kuba", "černý kuba", "cerny kuba"] },
+  { q: "Jak se jmenuje sladké pletené pečivo s rozinkami a mandlemi, které se peče na Vánoce?", a: ["vánočka", "vanocka"] },
+  { q: "Které vánoční cukroví má tvar půlměsíce a obaluje se v cukru s vanilkou?", a: ["vanilkové rohlíčky", "vanilkove rohlicky", "rohlíčky", "rohlicky"] },
+  { q: "Jaké cukroví se slepuje marmeládou a posypává moučkovým cukrem?", a: ["linecké", "linecke", "linecké cukroví"] },
+  { q: "Jak se jinak říká nepečenému cukroví 'včelí úly'?", a: ["vosí hnízda", "vosi hnizda"] },
+  { q: "Z jakého přírodního sladidla se dělají tradiční vánoční perníčky?", a: ["med", "medu"] },
+  { q: "Jaký horký alkoholický nápoj z červeného vína a koření se prodává na vánočních trzích?", a: ["svařák", "svarak", "svařené víno", "svarene vino"] },
+  { q: "Jak se jmenuje hustý sladký vánoční likér ze žloutků, mléka a rumu?", a: ["vaječňák", "vajecnak", "vaječný koňak", "vajecny konak", "vaječný likér"] },
+  { q: "Jaké koření připomíná malou hvězdičku a dává se do svařáku?", a: ["badyán", "badyan"] },
+  { q: "Která polévka se nejčastěji podává na Štědrý večer před kaprem?", a: ["rybí", "rybi", "rybí polévka", "rybi polevka"] },
+  { q: "Jak se jmenuje vánoční cukroví, které vypadá jako malé tlapky od medvěda?", a: ["pracny", "medvědí tlapky", "medvedi tlapky", "pracničky"] },
+  { q: "Jaké sušené ovoce se tradičně dává do vánočky?", a: ["rozinky", "hrozinky"] },
+  { q: "Jak se jmenuje tradiční německé vánoční pečivo podobné chlebíčku, posypané cukrem?", a: ["štola", "stola", "vánoční štola"] },
+  { q: "Jak se jmenuje tradiční italská vysoká vánoční bábovka?", a: ["panettone"] },
+  { q: "Jaké malé hnědé koření v podobě sušených poupat se píchá do pomerančů pro vůni?", a: ["hřebíček", "hrebicek"] },
+  { q: "Jaká kůra tropického stromu voní v perníčcích i ve svařáku?", a: ["skořice", "skorice"] },
+  { q: "Které jídlo se v USA a Velké Británii jí na Vánoce místo českého kapra?", a: ["krocan", "krůta", "kruta", "krocana"] },
+  { q: "Jaký ořech je hlavní ingrediencí do kokosek?", a: ["kokos", "kokosový ořech", "kokosovy orech"] },
+  { q: "Jak se jmenuje slavná česká pohádka z roku 1973 s Libuší Šafránkovou?", a: ["tři oříšky pro popelku", "tri orisky pro popelku", "popelka"] },
+  { q: "Jak se jmenoval kůň Popelky v pohádce Tři oříšky pro Popelku?", a: ["jurášek", "jurasek"] },
+  { q: "Jak se jmenovala sova v pohádce Tři oříšky pro Popelku?", a: ["rozárka", "rozarka"] },
+  { q: "Jak se jmenuje hlavní dětský hrdina filmu Sám doma?", a: ["kevin", "kevin mccallister"] },
+  { q: "Do kterého města letěla rodina v prvním díle Sám doma, když zapomněli Kevina doma?", a: ["paříž", "pariz", "paris"] },
+  { q: "Jak se jmenuje zelený chlupatý tvor, který chtěl ukrást Vánoce?", a: ["grinch"] },
+  { q: "Jak se jmenoval anděl v české pohádce Anděl Páně?", a: ["petronel"] },
+  { q: "Jak se jmenoval čert, parťák Petronela v pohádce Anděl Páně?", a: ["uriáš", "urias"] },
+  { q: "Z jakého českého vánočního filmu pochází hláška 'Nok nebo knedlík?'?", a: ["pelíšky", "pelisky"] },
+  { q: "Jak se jmenovala princezna v pohádce Mrazík?", a: ["nastěnka", "nastenka"] },
+  { q: "Jak se jmenoval sebevědomý nápadník Nastěnky v pohádce Mrazík?", a: ["ivánek", "ivanek", "ivan"] },
+  { q: "Jakou věc chtěl Máchal vrátit v pohádce S čerty nejsou žerty?", a: ["kabát", "kabat", "kožich"] },
+  { q: "Jak se jmenuje animovaný film o vlaku, který veze děti na severní pól?", a: ["polární expres", "polarni expres", "polar express"] },
+  { q: "Kdo v pohádce Byl jednou jeden král prohlásil, že má krále rád jako sůl?", a: ["maruška", "maruska"] },
+  { q: "Jak se jmenuje pohádka, kde princezna Krasomila uteče s králem Miroslavem?", a: ["pyšná princezna", "pysna princezna"] },
+  { q: "Jakou přezdívku měli zloději Harry a Marv v prvním díle Sám doma?", a: ["mokří banditi", "mokri banditi", "lepiví banditi"] },
+  { q: "Která herečka ztvárnila princeznu Ladu v pohádce Princezna se zlatou hvězdou?", a: ["marie kyselková", "kyselkova", "marie kyselkova"] },
+  { q: "Jak se jmenoval věrný pes Grinche?", a: ["max"] },
+  { q: "V jaké pohádce hraje hlavní roli čert Janek a mlynářův syn Petr?", a: ["s čerty nejsou žerty", "s certy nejsou zerty"] },
+  { q: "Jak se jmenuje pohádka s princeznou Jasněnkou a létajícím ševcem?", a: ["o princezně jasněnce a létajícím ševci", "jasněnka", "jasnenka"] },
+  { q: "Jak se jmenuje nejslavnější rakouská koleda začínající slovy 'Tichá noc, svatá noc'?", a: ["tichá noc", "ticha noc", "silent night"] },
+  { q: "Doplň slovo z koledy: 'Půjdem spolu do Betléma, dujdaj, dujdaj, ...'", a: ["dujdaj dá", "dujdaj da", "da", "dá"] },
+  { q: "Jak se jmenuje slavný sob Santa Clause s červeným svítícím nosem?", a: ["rudolf", "rudolph"] },
+  { q: "Která zpěvačka nazpívala megahit 'All I Want for Christmas Is You'?", a: ["mariah carey", "carey"] },
+  { q: "Která skupina nazpívala legendární vánoční hit 'Last Christmas'?", a: ["wham", "wham!"] },
+  { q: "Který český skladatel složil slavnou Českou mši vánoční ('Hej, mistře')?", a: ["jakub jan ryba", "ryba"] },
+  { q: "Ve které oblasti ve Finsku má údajně své sídlo Santa Claus?", a: ["laponsko", "rovaniemi", "laponsku"] },
+  { q: "Jak se jmenuje dědeček, který nosí dárky v Rusku?", a: ["děda mráz", "deda mraz"] },
+  { q: "Jak se jmenují alpské rohaté příšery, které chodí před Mikulášem v Rakousku?", a: ["krampus", "krampusové", "krampusove"] },
+  { q: "Jak se jmenuje čarodějnice, která nosí dětem dárky v Itálii?", a: ["befana", "la befana"] },
+  { q: "Kudy podle americké tradice vstupuje Santa Claus do domu?", a: ["komínem", "kominem", "komín", "komin"] },
+  { q: "Co nechávají americké děti u stromečku Santa Clausovi na posilněnou?", a: ["mléko a sušenky", "susenky a mleko", "sušenky", "mléko", "cookies"] },
+  { q: "Doplň českou koledu: 'Nesem vám noviny, poslouchejte, z betlémské krajiny, ...'", a: ["pozor dejte"] },
+  { q: "Jak se anglicky řekne slavná píseň 'Rolničky, rolničky'?", a: ["jingle bells"] },
+  { q: "Kolik sobů tradičně táhne sáně Santa Clause (včetně Rudolfa)?", a: ["9", "devět", "devet"] },
+  { q: "Ve kterém městě se podle Bible narodil Ježíš?", a: ["betlém", "betlem", "betlémě", "betleme"] },
+  { q: "Který český zpěvák nazpíval slavnou vánoční píseň 'Půlnoční'?", a: ["václav neckář", "neckar", "vaclav neckar"] },
+  { q: "Který zpěvák nazpíval českou verzi písně 'Purpura' spolu s Jiřím Šlitrem?", a: ["jiří suchý", "jiri suchy", "suchy"] },
+  { q: "Kdo je pomocníkem Santa Clause v jeho dílně na hračky?", a: ["skřítci", "elfové", "elfove", "skritci", "elf", "skřítek"] },
+  { q: "Který svatý inspiroval postavu Santa Clause?", a: ["svatý mikuláš", "mikulas", "svaty mikulas", "mikuláš"] },
+  { q: "Kolik cípů má každá skutečná sněhová vločka?", a: ["6", "šest", "sest"] },
+  { q: "Jak se nazývá astronomický den kolem 21. prosince, kdy je nejkratší den?", a: ["zimní slunovrat", "slunovrat", "zimni slunovrat"] },
+  { q: "Jaká je v Česku minimální zákonná hloubka dezénu zimních pneumatik u osobního auta (v mm)?", a: ["4", "4 mm", "4mm", "čtyři"] },
+  { q: "Jak se nazývá poslední den v roce (31. prosince)?", a: ["silvestr"] },
+  { q: "Z jaké země pochází tradice zdobení vánočního stromečku?", a: ["německo", "nemecko", "německa", "nemecka"] },
+  { q: "Který jehličnan se v Česku nejčastěji kupuje jako vánoční stromeček a nepíchá tolik jako smrk?", a: ["jedle", "jedlička", "kavkazská jedle"] },
+  { q: "Jak se jmenuje nebezpečný neviditelný led na silnici v zimě?", a: ["černý led", "cerny led", "náledí", "naledi"] },
+  { q: "Která barva je nejvíc spojena se Santa Clausem?", a: ["červená", "cervena"] },
+  { q: "Co se nejčastěji používá k posypu zasněžených dálnic proti namrzání?", a: ["sůl", "sul", "posypová sůl"] },
+  { q: "Ve kterém roce vyšla hra Euro Truck Simulator 2?", a: ["2012"] },
+  { q: "Jak se jmenuje český výrobce hry Euro Truck Simulator 2?", a: ["scs software", "scs"] },
+  { q: "Jak se nazývá každoroční vánoční event od SCS Software na World of Trucks?", a: ["christmas winterland", "winterland", "christmas event"] },
+  { q: "Jaká je teplota bodu mrazu vody ve stupních Celsia?", a: ["0", "0 stupňů", "nula"] },
+  { q: "Jak se jmenuje známý vánoční květ s červenými listy?", a: ["vánoční hvězda", "vanocni hvezda", "poinsettie"] },
+  { q: "Jak se jmenuje náš firemní tučňák, který v tomto eventu vede vánoční obchod?", a: ["pingi"] }
+];
+
+const ANAGRAM_CITIES = [
+  { name: "Praha", answers: ["praha", "prague"] },
+  { name: "Brno", answers: ["brno"] },
+  { name: "Ostrava", answers: ["ostrava"] },
+  { name: "Bratislava", answers: ["bratislava"] },
+  { name: "Berlín", answers: ["berlin", "berlín"] },
+  { name: "Hamburk", answers: ["hamburk", "hamburg"] },
+  { name: "Mnichov", answers: ["mnichov", "munich"] },
+  { name: "Duisburg", answers: ["duisburg"] },
+  { name: "Calais", answers: ["calais"] },
+  { name: "Amsterdam", answers: ["amsterdam"] },
+  { name: "Rotterdam", answers: ["rotterdam"] },
+  { name: "Paříž", answers: ["pariz", "paříž", "paris"] },
+  { name: "Štrasburk", answers: ["strasburk", "štrasburk", "strasbourg"] },
+  { name: "Lyon", answers: ["lyon"] },
+  { name: "Milán", answers: ["milan", "milán", "milano"] },
+  { name: "Benátky", answers: ["benatky", "benátky", "venice"] },
+  { name: "Lublaň", answers: ["lublan", "lublaň", "ljubljana"] },
+  { name: "Budapešť", answers: ["budapest", "budapešť"] },
+  { name: "Vídeň", answers: ["viden", "vídeň", "vienna"] },
+  { name: "Salzburg", answers: ["salzburg", "salcburk"] },
+  { name: "Frankfurt", answers: ["frankfurt"] },
+  { name: "Kodaň", answers: ["kodan", "kodaň", "copenhagen"] },
+  { name: "Londýn", answers: ["londyn", "londýn", "london"] },
+  { name: "Varšava", answers: ["varsava", "varšava", "warsaw"] },
+  { name: "Krakov", answers: ["krakov", "krakow"] },
+  { name: "Poznaň", answers: ["poznan", "poznaň"] },
+  { name: "Štětín", answers: ["stetin", "štětín", "szczecin"] },
+  { name: "Brusel", answers: ["brusel", "brussels"] },
+  { name: "Lucemburk", answers: ["lucemburk", "luxembourg"] },
+  { name: "Innsbruck", answers: ["innsbruck"] }
+];
 
 // ─────────────────────────────────────────────
 // ADVENT – časová okna a pomocné funkce
@@ -768,6 +911,7 @@ const client = new Client({
 });
 
 let config = loadConfig() || {};
+if (!config.channelId) config.channelId = DEFAULT_ROUTES_CHANNEL_ID;
 if (!config.messages) config.messages = {};
 if (config.lastPublishedDay == null) config.lastPublishedDay = 0;
 if (config.liveLeaderboardMessageId === undefined) config.liveLeaderboardMessageId = null;
@@ -775,7 +919,7 @@ if (config.shopMessageId === undefined) config.shopMessageId = null;
 if (!config.wheelWon) config.wheelWon = { map_dlc: 0, tuning_dlc: 0, paint_dlc: 0 };
 
 async function sendEventLog(content) {
-  const targetChannelId = EVENT_LOG_CHANNEL_ID || config.channelId || CH_JOBS_1;
+  const targetChannelId = EVENT_LOG_CHANNEL_ID || CH_JOBS_1;
   if (!targetChannelId) return;
   try {
     const ch = await client.channels.fetch(targetChannelId);
@@ -831,9 +975,7 @@ function buildPingiShopPayload() {
     footer: { text: "🐧 Pingiho obchod • Nákupy jsou soukromé a ihned se aktivují" }
   };
 
-  if (PINGI_THUMBNAIL_URL) {
-    embed.thumbnail = { url: PINGI_THUMBNAIL_URL };
-  }
+  if (PINGI_THUMBNAIL_URL) embed.thumbnail = { url: PINGI_THUMBNAIL_URL };
 
   const row1 = new ActionRowBuilder().addComponents(
     new ButtonBuilder().setCustomId('shop_buy_zimni_pneu').setLabel(SHOP_ITEMS.zimni_pneu.buttonLabel).setStyle(ButtonStyle.Primary),
@@ -878,7 +1020,161 @@ async function ensureShopMessage() {
 }
 
 // ─────────────────────────────────────────────
-// Slash commandy – definice (bez /obchod a /koupit)
+// MINIHRA 1: 🎁 HLEDÁNÍ DÁRKŮ (4×4, 3 dárky, 2 Grinchové, 11× sníh)
+// ─────────────────────────────────────────────
+const activeGiftGames = new Map();
+
+function createGiftBoard() {
+  const cells = ['gift', 'gift', 'gift', 'grinch', 'grinch', ...Array(11).fill('empty')];
+  for (let i = cells.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [cells[i], cells[j]] = [cells[j], cells[i]];
+  }
+  return cells;
+}
+
+function buildGiftGamePayload(game, statusText, finished = false) {
+  const rows = [];
+  for (let r = 0; r < 4; r++) {
+    const row = new ActionRowBuilder();
+    for (let c = 0; c < 4; c++) {
+      const idx = r * 4 + c;
+      const isOpened = game.opened.has(idx);
+      const cell = game.cells[idx];
+
+      let emoji = '❓';
+      let style = ButtonStyle.Secondary;
+
+      if (isOpened || finished) {
+        if (cell === 'gift') {
+          emoji = '🎁';
+          style = isOpened ? ButtonStyle.Success : ButtonStyle.Secondary;
+        } else if (cell === 'grinch') {
+          emoji = '😈';
+          style = isOpened ? ButtonStyle.Danger : ButtonStyle.Secondary;
+        } else {
+          emoji = '❄️';
+          style = ButtonStyle.Secondary;
+        }
+      }
+
+      row.addComponents(
+        new ButtonBuilder()
+          .setCustomId(`gift_click_${game.id}_${idx}`)
+          .setEmoji(emoji)
+          .setStyle(style)
+          .setDisabled(finished || isOpened)
+      );
+    }
+    rows.push(row);
+  }
+
+  const canCashout = !finished && game.foundGifts === 2;
+  const cashoutRow = new ActionRowBuilder().addComponents(
+    new ButtonBuilder()
+      .setCustomId(`gift_cashout_${game.id}`)
+      .setLabel(canCashout ? `💰 Vybrat výhru (${GIFT_GAME_COST * 2} 🥈)` : `🎁 Nalezeno dárků: ${game.foundGifts} / 3`)
+      .setStyle(canCashout ? ButtonStyle.Success : ButtonStyle.Primary)
+      .setDisabled(!canCashout)
+  );
+  rows.push(cashoutRow);
+
+  const embed = {
+    title: '🎁 Hledání dárků pod stromečkem',
+    description:
+      `Hráč: <@${game.userId}> | Vklad: **${GIFT_GAME_COST} 🥈**\n` +
+      `Najdi **2 dárky** pro **2× vklad (${GIFT_GAME_COST * 2} 🥈)** nebo všechny **3 dárky** pro **3× vklad (${GIFT_GAME_COST * 3} 🥈)**.\n` +
+      `Pozor na **2 Grinche 😈** – kliknutí na Grinche okamžitě ukončí hru!\n\n` +
+      statusText,
+    color: finished ? (game.won ? 0x00C851 : 0xCC0000) : BRAND_COLOR
+  };
+
+  return { embeds: [embed], components: rows };
+}
+
+// ─────────────────────────────────────────────
+// MINIHRA 2: 🐧 PINGIHO OTÁZKY A PŘESMYČKY (každých 30 min)
+// ─────────────────────────────────────────────
+let activePingiQuiz = null;
+
+function normalizeQuizText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scrambleWord(word) {
+  const letters = word.replace(/\s+/g, '').toUpperCase().split('');
+  let scrambled = letters.join('');
+  for (let tries = 0; tries < 10 && scrambled === word.replace(/\s+/g, '').toUpperCase(); tries++) {
+    for (let i = letters.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [letters[i], letters[j]] = [letters[j], letters[i]];
+    }
+    scrambled = letters.join('');
+  }
+  return letters.join(' ');
+}
+
+async function launchPingiQuiz(overrideChannelId = null) {
+  const targetChannelId = overrideChannelId || PINGI_QUIZ_CHANNEL_ID;
+  if (!targetChannelId) return;
+
+  try {
+    const channel = await client.channels.fetch(targetChannelId);
+    if (!channel || !channel.isTextBased()) return;
+
+    const isAnagram = Math.random() < 0.30;
+    let embed;
+
+    if (isAnagram) {
+      const city = ANAGRAM_CITIES[Math.floor(Math.random() * ANAGRAM_CITIES.length)];
+      const scrambled = scrambleWord(city.name);
+      activePingiQuiz = {
+        type: 'anagram',
+        answersNormalized: city.answers.map(normalizeQuizText),
+        displayAnswer: city.name,
+        channelId: targetChannelId,
+        expiresAt: Date.now() + 25 * 60 * 1000
+      };
+      embed = {
+        title: '🐧 Pingiho bleskovka – Poznej město!',
+        description:
+          `*„Zabloudil jsem v zimní vánici! Kdo první rozluští tuhle přesmyčku evropského města z ETS2, dostane **+${PINGI_QUIZ_REWARD_SILVER} 🥈**!“*\n\n` +
+          `🗺️ **\`${scrambled}\`**\n\n` +
+          `Napiš správný název města přímo sem do chatu!`,
+        color: 0x00F7FF
+      };
+    } else {
+      const item = CHRISTMAS_QUESTIONS[Math.floor(Math.random() * CHRISTMAS_QUESTIONS.length)];
+      activePingiQuiz = {
+        type: 'trivia',
+        answersNormalized: item.a.map(normalizeQuizText),
+        displayAnswer: item.a[0],
+        channelId: targetChannelId,
+        expiresAt: Date.now() + 25 * 60 * 1000
+      };
+      embed = {
+        title: '🐧 Pingiho vánoční otázka!',
+        description:
+          `*„Mám tu pro vás rychlou vánoční otázku! Kdo první napíše správnou odpověď do chatu, bere **+${PINGI_QUIZ_REWARD_SILVER} 🥈**!“*\n\n` +
+          `❓ **${item.q}**`,
+        color: BRAND_COLOR
+      };
+    }
+
+    await channel.send({ embeds: [embed] });
+  } catch (err) {
+    console.warn('Chyba při spouštění Pingiho otázky:', err.message);
+  }
+}
+
+// ─────────────────────────────────────────────
+// Slash commandy – definice
 // ─────────────────────────────────────────────
 const commands = [
   new SlashCommandBuilder().setName("setup").setDescription("Nastaví kanál pro adventní kalendář 2026."),
@@ -888,6 +1184,7 @@ const commands = [
     .setDescription("Smění stříbrné žetony na zlaté (kurz 5 🥈 = 1 🥇, jednosměrná).")
     .addIntegerOption(o => o.setName("zlate").setDescription("Kolik zlatých chceš získat (1 🥇 = 5 🥈)").setRequired(true).setMinValue(1)),
   new SlashCommandBuilder().setName("kolo").setDescription("Zatoč malým kolem štěstí za 50 🥈 (šance na DLC a zlaté žetony)."),
+  new SlashCommandBuilder().setName("darky").setDescription("🎁 Hledání dárků za 5 🥈 – najdi 2 dárky (2×) nebo 3 dárky (3×) a vyhni se Grinchovi!"),
   new SlashCommandBuilder()
     .setName("darek")
     .setDescription("Pošle kolegovi 🎁 Vánoční dárek za 15 🥈 (obdrží 10–25 🥈 nebo 1 🥇).")
@@ -928,6 +1225,10 @@ const commands = [
     .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–25)").setRequired(true).setMinValue(1).setMaxValue(25))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
+    .setName("pingi-otazka")
+    .setDescription("ADMIN: okamžitě spustí jednu Pingiho vánoční otázku nebo přesmyčku v tomto kanálu.")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
     .setName("analyzovat")
     .setDescription("ADMIN: projde historii zakázek (TB + TruckyApp) a doplní chybějící žetony.")
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
@@ -961,7 +1262,7 @@ async function registerCommands() {
 }
 
 // ─────────────────────────────────────────────
-// Hledání trasy (včetně +2h pro Sáně na poslední chvíli)
+// Hledání trasy & Analýza historie
 // ─────────────────────────────────────────────
 function findMatchingRoute(from, to, ts, entry) {
   for (const r of ROUTES) {
@@ -981,9 +1282,6 @@ function findMatchingRoute(from, to, ts, entry) {
   return null;
 }
 
-// ─────────────────────────────────────────────
-// Analýza historie zakázek (TB + TruckyApp, inkrementální i full)
-// ─────────────────────────────────────────────
 async function runHistoryAnalysis(isFullReset = false) {
   if (isFullReset) {
     tokens = {};
@@ -992,9 +1290,7 @@ async function runHistoryAnalysis(isFullReset = false) {
     saveProcessed(processed);
   }
 
-  let scanned = 0;
-  let rewarded = 0;
-  let duplicates = 0;
+  let scanned = 0, rewarded = 0, duplicates = 0;
 
   const allMessages = [];
   for (const chId of JOB_CHANNELS) {
@@ -1052,9 +1348,6 @@ async function runHistoryAnalysis(isFullReset = false) {
   return { scanned, rewarded, duplicates };
 }
 
-// ─────────────────────────────────────────────
-// Pomocná funkce pro sestavení embedu se stavem (/zetony i tlačítko v obchodě)
-// ─────────────────────────────────────────────
 function buildUserStatusEmbed(discordId) {
   const { totalSilver, totalGold, details, totalJobs, totalKm } = getTokensForDiscordUser(discordId);
   if (details.length === 0) return null;
@@ -1080,7 +1373,7 @@ function buildUserStatusEmbed(discordId) {
     title: "💰 Stav žetonů a inventář (2026)",
     description:
       `🥇 Zlaté (do finální točky & žebříčku): **${totalGold}**\n` +
-      `🥈 Stříbrné (na obchod, směnárnu & kolo): **${totalSilver}**\n\n` +
+      `🥈 Stříbrné (na obchod, směnárnu & hry): **${totalSilver}**\n\n` +
       statsText +
       `\n🎒 **Aktivní boosty & inventář:**\n` +
       (boostLines.length ? boostLines.join('\n') : '_Žádné aktivní boosty_') +
@@ -1090,56 +1383,39 @@ function buildUserStatusEmbed(discordId) {
 }
 
 // ─────────────────────────────────────────────
-// Interakce: Tlačítka Pingiho obchodu + Slash commandy
+// INTERAKCE: Tlačítka (Obchod + Dárky) & Slash commandy
 // ─────────────────────────────────────────────
 client.on("interactionCreate", async interaction => {
-  // 1) TLAČÍTKA V PINGIHO OBCHODĚ
+  // 1) TLAČÍTKA
   if (interaction.isButton()) {
+    // a) Pingiho obchod – stav
     if (interaction.customId === 'shop_balance') {
       const embed = buildUserStatusEmbed(interaction.user.id);
       if (!embed) {
-        return interaction.reply({
-          content: "🐧 **Pingi:** Ještě tě neznám! Propoj si nejdřív svůj nick pomocí `/link`.",
-          ephemeral: true
-        });
+        return interaction.reply({ content: "🐧 **Pingi:** Ještě tě neznám! Propoj si nejdřív svůj nick pomocí `/link`.", ephemeral: true });
       }
       return interaction.reply({ embeds: [embed], ephemeral: true });
     }
 
+    // b) Pingiho obchod – nákup
     if (interaction.customId.startsWith('shop_buy_')) {
       const itemId = interaction.customId.replace('shop_buy_', '');
       const item = SHOP_ITEMS[itemId];
       if (!item) return;
 
       const primary = getPrimaryTbForDiscordUser(interaction.user.id);
-      if (!primary) {
-        return interaction.reply({
-          content: "🐧 **Pingi:** Nejdřív si propoj svůj účet přes `/link`, ať vím, komu to mám připsat!",
-          ephemeral: true
-        });
-      }
+      if (!primary) return interaction.reply({ content: "🐧 **Pingi:** Nejdřív si propoj svůj účet přes `/link`, ať vím, komu to mám připsat!", ephemeral: true });
 
       if (primary.entry.silver < item.price) {
-        return interaction.reply({
-          content: `🐧 **Pingi:** Promiň, ale na **${item.name}** ti chybí stříbrné! Stojí **${item.price} 🥈**, ty máš zatím **${primary.entry.silver} 🥈**.`,
-          ephemeral: true
-        });
+        return interaction.reply({ content: `🐧 **Pingi:** Promiň, ale na **${item.name}** ti chybí stříbrné! Stojí **${item.price} 🥈**, ty máš **${primary.entry.silver} 🥈**.`, ephemeral: true });
       }
 
       if (itemId === 'trucker_role') {
-        if (!XMAS_TRUCKER_ROLE_ID) {
-          return interaction.reply({
-            content: "🐧 **Pingi:** Roli **Vánoční Trucker 26** ještě admini nenastavili, zkus to později.",
-            ephemeral: true
-          });
-        }
+        if (!XMAS_TRUCKER_ROLE_ID) return interaction.reply({ content: "🐧 **Pingi:** Roli **Vánoční Trucker 26** ještě admini nenastavili.", ephemeral: true });
         try {
           const member = await interaction.guild.members.fetch(interaction.user.id);
           if (member.roles.cache.has(XMAS_TRUCKER_ROLE_ID)) {
-            return interaction.reply({
-              content: "🐧 **Pingi:** Roli **🎅 Vánoční Trucker 26** už přece máš, neutrácej zbytečně!",
-              ephemeral: true
-            });
+            return interaction.reply({ content: "🐧 **Pingi:** Roli **🎅 Vánoční Trucker 26** už přece máš!", ephemeral: true });
           }
           await member.roles.add(XMAS_TRUCKER_ROLE_ID, 'Zakoupeno v Pingiho obchodě za 50 stříbrných');
           await sendAdminLog(`🎅 **Role zakoupena (Pingiho obchod):** ${interaction.user} (**${primary.tbName}**) si koupil roli **Vánoční Trucker 26** za 50 🥈.`);
@@ -1162,6 +1438,54 @@ client.on("interactionCreate", async interaction => {
         ephemeral: true
       });
     }
+
+    // c) Hledání dárků (miny)
+    if (interaction.customId.startsWith('gift_click_') || interaction.customId.startsWith('gift_cashout_')) {
+      const parts = interaction.customId.split('_');
+      const action = parts[1];
+      const gameId = parts[2];
+      const game = activeGiftGames.get(gameId);
+
+      if (!game) return interaction.reply({ content: '⏰ Tahle hra už skončila nebo vypršela.', ephemeral: true });
+      if (interaction.user.id !== game.userId) return interaction.reply({ content: '❌ Tohle není tvoje hra! Spusť si vlastní přes `/darky`.', ephemeral: true });
+
+      if (action === 'cashout') {
+        if (game.foundGifts < 2) return interaction.reply({ content: '❌ Vybrat výhru můžeš až při 2 nalezených dárcích.', ephemeral: true });
+        const prize = GIFT_GAME_COST * 2;
+        addTokens(game.tbName, prize, 0);
+        game.won = true;
+        activeGiftGames.delete(gameId);
+        return interaction.update(buildGiftGamePayload(game, `✅ **Vybral jsi výhru!** Získáváš **+${prize} 🥈** (2× vklad)!`, true));
+      }
+
+      const idx = Number(parts[3]);
+      if (game.opened.has(idx)) return interaction.deferUpdate();
+      game.opened.add(idx);
+
+      const cell = game.cells[idx];
+      if (cell === 'grinch') {
+        game.won = false;
+        activeGiftGames.delete(gameId);
+        return interaction.update(buildGiftGamePayload(game, `😈 **BUM! Narazil jsi na Grinche!** Hra končí a přicházíš o vklad **${GIFT_GAME_COST} 🥈**.`, true));
+      }
+
+      if (cell === 'gift') {
+        game.foundGifts += 1;
+        if (game.foundGifts >= 3) {
+          const prize = GIFT_GAME_COST * 3;
+          addTokens(game.tbName, prize, 0);
+          game.won = true;
+          activeGiftGames.delete(gameId);
+          return interaction.update(buildGiftGamePayload(game, `🎉 **JACKPOT! Našel jsi všechny 3 dárky!** Získáváš **+${prize} 🥈** (3× vklad)!`, true));
+        }
+        const msg = game.foundGifts === 2
+          ? `🎁 **Našel jsi 2. dárek!** Můžeš si vybrat **${GIFT_GAME_COST * 2} 🥈**, nebo risknout hledání 3. dárku za **${GIFT_GAME_COST * 3} 🥈**!`
+          : `🎁 **Super! Našel jsi 1. dárek!** Pokračuj v hledání...`;
+        return interaction.update(buildGiftGamePayload(game, msg, false));
+      }
+
+      return interaction.update(buildGiftGamePayload(game, `❄️ **Jen sníh...** Zkus další políčko!`, false));
+    }
     return;
   }
 
@@ -1180,9 +1504,7 @@ client.on("interactionCreate", async interaction => {
 
   if (interaction.commandName === "zetony") {
     const embed = buildUserStatusEmbed(interaction.user.id);
-    if (!embed) {
-      return interaction.reply({ content: `${interaction.user}, nemáš propojený žádný účet. Použij nejdřív \`/link\`.` });
-    }
+    if (!embed) return interaction.reply({ content: `${interaction.user}, nemáš propojený žádný účet. Použij nejdřív \`/link\`.` });
     return interaction.reply({ content: `📣 ${interaction.user}, tady je tvůj aktuální stav:`, embeds: [embed] });
   }
 
@@ -1202,6 +1524,37 @@ client.on("interactionCreate", async interaction => {
     return interaction.reply({
       content: `💱 **Směna proběhla úspěšně!**\n${interaction.user} směnil **${costSilver} 🥈** za **${goldWanted} 🥇**.\nNový stav: 🥇 **${primary.entry.gold}** | 🥈 **${primary.entry.silver}**`
     });
+  }
+
+  if (interaction.commandName === "darky") {
+    const primary = getPrimaryTbForDiscordUser(interaction.user.id);
+    if (!primary) return interaction.reply({ content: "❌ Nejdřív si propoj svůj účet přes `/link`.", ephemeral: true });
+    if (primary.entry.silver < GIFT_GAME_COST) {
+      return interaction.reply({ content: `❌ Hra stojí **${GIFT_GAME_COST} 🥈**, ale máš jen **${primary.entry.silver} 🥈**.`, ephemeral: true });
+    }
+
+    addTokens(primary.tbName, -GIFT_GAME_COST, 0);
+
+    const gameId = `${interaction.user.id.slice(-4)}${Date.now().toString(36)}`;
+    const game = {
+      id: gameId,
+      userId: interaction.user.id,
+      tbName: primary.tbName,
+      cells: createGiftBoard(),
+      opened: new Set(),
+      foundGifts: 0,
+      won: false
+    };
+    activeGiftGames.set(gameId, game);
+    setTimeout(() => activeGiftGames.delete(gameId), 5 * 60 * 1000);
+
+    return interaction.reply(buildGiftGamePayload(game, '👇 Klikni na první políčko a zkus najít dárky!', false));
+  }
+
+  if (interaction.commandName === "pingi-otazka") {
+    await interaction.reply({ content: '🐧 Spouštím Pingiho otázku...', ephemeral: true });
+    await launchPingiQuiz(interaction.channel.id);
+    return;
   }
 
   if (interaction.commandName === "kolo") {
@@ -1536,9 +1889,36 @@ client.on("interactionCreate", async interaction => {
 });
 
 // ─────────────────────────────────────────────
-// LIVE LISTENER – TrucksBook + TruckyApp + Dedup + Boosty + Eventy + Konvoj
+// LIVE LISTENER – Pingiho otázky + TrucksBook + TruckyApp
 // ─────────────────────────────────────────────
 client.on('messageCreate', async (message) => {
+  // 1) Kontrola odpovědi na aktivní Pingiho otázku / přesmyčku
+  if (activePingiQuiz && !message.author.bot && message.channel.id === activePingiQuiz.channelId) {
+    if (Date.now() > activePingiQuiz.expiresAt) {
+      activePingiQuiz = null;
+    } else {
+      const userAnswer = normalizeQuizText(message.content);
+      if (activePingiQuiz.answersNormalized.includes(userAnswer)) {
+        const solved = activePingiQuiz;
+        activePingiQuiz = null;
+
+        const primary = getPrimaryTbForDiscordUser(message.author.id);
+        if (primary) {
+          addTokens(primary.tbName, PINGI_QUIZ_REWARD_SILVER, 0);
+          await message.reply(
+            `🐧 **Pingi:** Správně, ${message.author}! Odpověď byla **${solved.displayAnswer}** — připisuji ti **+${PINGI_QUIZ_REWARD_SILVER} 🥈**! 🎉`
+          );
+        } else {
+          await message.reply(
+            `🐧 **Pingi:** Správně, ${message.author} (**${solved.displayAnswer}**)! Ale nemáš propojený účet přes \`/link\`, takže jsem ti nemohl připsat **${PINGI_QUIZ_REWARD_SILVER} 🥈** – propoj si ho pro příště!`
+          );
+        }
+        return;
+      }
+    }
+  }
+
+  // 2) Zakázky (TrucksBook + TruckyApp)
   if (!JOB_CHANNELS.includes(message.channel.id)) return;
   if (!message.embeds?.length) return;
 
@@ -1627,7 +2007,7 @@ async function autoUpdate() {
 }
 
 // ─────────────────────────────────────────────
-// TRVALÝ TOP 25 ŽEBŘÍČEK (automatický edit jedné zprávy)
+// TRVALÝ TOP 25 ŽEBŘÍČEK
 // ─────────────────────────────────────────────
 async function updateLiveLeaderboard() {
   if (!LIVE_LEADERBOARD_CHANNEL_ID) return;
@@ -1698,6 +2078,11 @@ client.once("ready", async () => {
 
   updateLiveLeaderboard().catch(console.error);
   setInterval(() => updateLiveLeaderboard().catch(console.error), 3 * 60 * 1000);
+
+  // Pingiho otázky každých 30 minut (pokud je nastaven PINGI_QUIZ_CHANNEL_ID)
+  if (PINGI_QUIZ_CHANNEL_ID) {
+    setInterval(() => launchPingiQuiz().catch(console.error), 30 * 60 * 1000);
+  }
 
   setInterval(async () => {
     try {
