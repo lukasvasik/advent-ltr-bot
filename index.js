@@ -44,7 +44,7 @@ const DEFAULT_ROUTES_CHANNEL_ID = process.env.ROUTES_CHANNEL_ID || '157671935689
 const LIVE_LEADERBOARD_CHANNEL_ID = process.env.LIVE_LEADERBOARD_CHANNEL_ID || '1576719446653800669'; // TOP 25
 const SHOP_CHANNEL_ID = process.env.SHOP_CHANNEL_ID || '1576719387367575745';                         // Pingiho obchod
 const ADMIN_LOG_CHANNEL_ID = process.env.ADMIN_LOG_CHANNEL_ID || '1578905091602124910';               // Admin log
-const BACKUP_CHANNEL_ID = process.env.BACKUP_CHANNEL_ID || '1579147399396462693';                     // Denní zálohy
+const BACKUP_CHANNEL_ID = process.env.BACKUP_CHANNEL_ID || '1579147399396462693';                     // Zálohy (každých 10 min)
 const TICKET_CHANNEL_ID = process.env.TICKET_CHANNEL_ID || '1225533050616676544';                     // Ticket kanál
 
 // Volitelné kanály z .env
@@ -57,18 +57,20 @@ const XMAS_TRUCKER_ROLE_ID = process.env.XMAS_TRUCKER_ROLE_ID || '15789107098808
 
 // Role pro Achievementy
 const ACHIEVEMENT_ROLES = {
-  adventHaul: '1579151992507334807', // 5 odvezených tras v různé dny
-  winterOwl:  '1579150708157059202', // Zimní Sova (23:00–05:00)
-  pingiHead:  '1579150693980307569', // Pingiho Hlava (10 správných odpovědí)
-  xmasCrew:   '1579150862448726118'  // Vánoční Parta (10 konvojových bonusů)
+  adventHaul:         '1579151992507334807', // 5 odvezených tras v různé dny
+  winterOwl:          '1579150708157059202', // Zimní Sova (23:00–05:00)
+  pingiHead:          '1579150693980307569', // Pingiho Hlava (10 správných odpovědí)
+  xmasCrew:           '1579150862448726118', // Vánoční Parta (10 konvojových bonusů)
+  devilsBrotherInLaw: '1579247093892259911'  // Čertův švagr (10 kusů uhlí od čerta)
 };
 
-// Vánoční logo & finální banner
+// Vánoční logo, banner Pingiho obchodu & finální banner
 const CHRISTMAS_LOGO_URL = 'https://i.imgur.com/WjdwnFR.png';
 const PINGI_THUMBNAIL_URL = CHRISTMAS_LOGO_URL;
+const PINGI_SHOP_BANNER_URL = 'https://i.imgur.com/wAqwER2.jpeg';
 const EVENT_FINISH_IMAGE = 'https://i.imgur.com/ohl017W.png';
 
-// Herní hodnoty
+// Herní hodnoty a intervaly
 const BRAND_COLOR = 0xFF2C57;
 const CONVOY_WINDOW_MS = 5 * 60 * 1000;      // 5 minut rozestup pro Vánoční konvoj
 const CONVOY_BONUS_SILVER = 10;              // Odměna za konvoj
@@ -77,6 +79,7 @@ const MIN_VALID_KM = 100;                    // Anti-cheat limit (pod 100 km = p
 const GIFT_GAME_COST = 5;                    // Vstupné do Hledání dárků (2 dárky = 3×, 3 dárky = 5×)
 const REINDEER_BET_COST = 10;                // Sázka do Vánočních dostihů sobů
 const REINDEER_COOLDOWN_MS = 10 * 60 * 1000; // 10 minut pauza mezi dostihy
+const BACKUP_INTERVAL_MS = 10 * 60 * 1000;   // 10 minut interval automatických záloh
 const PINGI_QUIZ_REWARD_SILVER = 5;          // Odměna za Pingiho otázku / přesmyčku
 const HAPPY_HOUR_CHANCE = 0.15;              // 15 % šance na každé ze 2 denních oken (max 2× denně)
 
@@ -154,12 +157,14 @@ function getCetDate(ms = Date.now()) {
 function getCetHour(ms = Date.now()) {
   return getCetDate(ms).getUTCHours();
 }
-function getCetMinute(ms = Date.now()) {
-  return getCetDate(ms).getUTCMinutes();
-}
-function getCetDateKey(ms = Date.now()) {
+function formatBackupStamp(ms = Date.now()) {
   const d = getCetDate(ms);
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const min = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}_${hh}-${min}`;
 }
 
 // ─────────────────────────────────────────────
@@ -197,7 +202,7 @@ const ROUTES = [
 ];
 
 // ─────────────────────────────────────────────
-// PINGIHO OBCHOD – položky (pro rozbalovací menu)
+// PINGIHO OBCHOD – položky (bez stackování aktivních položek)
 // ─────────────────────────────────────────────
 const SHOP_ITEMS = {
   zimni_pneu: {
@@ -207,7 +212,7 @@ const SHOP_ITEMS = {
     menuLabel: 'Zimní pneumatiky — 30 stříbrných',
     menuDesc: '+100 % stříbrných na 24h + ochrana před kalamitou a náledím.',
     price: 30,
-    desc: '+100 % základních stříbrných z eventových zakázek na 24 hodin + ochrana před Sněhovou kalamitou a Náledím.'
+    desc: '+100 % základních stříbrných z eventových zakázek na 24 hodin + ochrana před Sněhovou kalamitou a Náledím. *(Nelze stackovat.)*'
   },
   sane: {
     id: 'sane',
@@ -216,7 +221,7 @@ const SHOP_ITEMS = {
     menuLabel: 'Sáně na poslední chvíli — 10 stříbrných',
     menuDesc: 'Jednorázově prodlouží čas na denní trasu o +2 hodiny.',
     price: 10,
-    desc: 'Jednorázově prodlouží čas na dokončení denní trasy o +2 hodiny (do 20:00).'
+    desc: 'Jednorázově prodlouží čas na dokončení denní trasy o +2 hodiny (do 20:00). *(Max 1 aktivní kus.)*'
   },
   ctyrlistek: {
     id: 'ctyrlistek',
@@ -225,16 +230,16 @@ const SHOP_ITEMS = {
     menuLabel: 'Čtyřlístek štěstí — 25 stříbrných',
     menuDesc: '2× šance na výhru DLC a zlatých při příštím /kolo.',
     price: 25,
-    desc: 'Jednorázově zdvojnásobí šanci na výhru DLC a zlatých žetonů při příštím zatočení v /kolo.'
+    desc: 'Jednorázově zdvojnásobí šanci na výhru DLC a zlatých žetonů při příštím zatočení v /kolo. *(Max 1 aktivní kus.)*'
   },
   talisman: {
     id: 'talisman',
     emoji: '🛡️',
     name: '🛡️ Ochranný Talisman',
     menuLabel: 'Ochranný Talisman — 20 stříbrných',
-    menuDesc: 'Jednorázová ochrana před Grinchem nebo Trollem na cestě.',
+    menuDesc: 'Jednorázová ochrana před Grinchem/Trollem (max 1 ks).',
     price: 20,
-    desc: 'Jednorázově tě ochrání před Grinchem nebo Trollem na cestě.'
+    desc: 'Jednorázově tě ochrání před Grinchem nebo Trollem na cestě. *(Max 1 aktivní kus – další lze koupit až po rozbití.)*'
   },
   hh_tip: {
     id: 'hh_tip',
@@ -259,142 +264,416 @@ const SHOP_ITEMS = {
 // ─────────────────────────────────────────────
 // 400 VÁNOČNÍCH OTÁZEK + 30 MĚST PRO PINGIHO
 // ─────────────────────────────────────────────
-const CHRISTMAS_QUESTIONS = [
-  ["Jaký symbol se má objevit v rozkrojeném jablku pro zdraví?", "hvězdička|hvězda"], ["Jaké zvíře uvidí ten, kdo se na Štědrý den postí?", "zlaté prasátko|prasátko|zlaté prase|prase"], ["Kolik svíček má tradiční adventní věnec?", "4|čtyři"],
-  ["Jaký kov se lije do vody na Štědrý večer?", "olovo"], ["Z čeho se dělají štědrovečerní lodičky se svíčkou?", "ořech|skořápka|vlašský ořech"], ["Pod jakou rostlinou se o Vánocích líbá?", "jmelí"],
-  ["Jak se jmenuje větev třešně řezaná 4. prosince?", "barborka"], ["Co se dává do peněženky z kapra pro dostatek peněz?", "šupina"], ["Co házejí svobodné dívky přes rameno pro věštění svatby?", "bota|střevíc|pantofel"],
-  ["Kdo podle české tradice nosí dárky na Štědrý večer?", "ježíšek"], ["Kterého prosince se slaví Štědrý den?", "24|24.|24.12|24.12.|24. prosince"], ["Jak se jmenuje první svátek vánoční (25. prosince)?", "boží hod|boží hod vánoční"],
-  ["Kdo má svátek 26. prosince?", "štěpán"], ["Kdy chodí v Česku Mikuláš s čertem a andělem?", "5|5.|5.12|5.12.|5. prosince"], ["Jaká liturgická barva patří k adventu?", "fialová"],
-  ["Který svátek 6. ledna končí vánoční období?", "tři králové|svátek tří králů"], ["Jaká jsou tři jména Tří králů?", "kašpar melichar baltazar"], ["Jak se jmenuje mše v noci ze 24. na 25. prosince?", "půlnoční|půlnoční mše"],
-  ["Jak se jmenuje 4. adventní neděle?", "zlatá|zlatá neděle"], ["Jak se jmenuje 1. adventní neděle?", "železná|železná neděle"], ["Jak se jmenuje 2. adventní neděle?", "bronzová|bronzová neděle"],
-  ["Jak se jmenuje 3. adventní neděle?", "stříbrná|stříbrná neděle"], ["Co znamená latinské slovo 'adventus'?", "příchod"], ["Jak se jmenuje vyobrazení narození Ježíše s figurkami?", "betlém|jesličky"],
-  ["Jaké tři dary přinesli Tři králové Ježíškovi?", "zlato kadidlo myrha|zlato myrha kadidlo"], ["Jakou barvu má svíčka na 3. adventní neděli (Gaudete)?", "růžová"], ["Co se podle pověry nemá dělat během štědrovečerní večeře?", "vstávat od stolu|vstávat|odejít od stolu"],
-  ["Proč se u štědrovečerního stolu prostírá jeden talíř navíc?", "pro pocestného|pro hosta|pro tuláka|pro nečekaného hosta"], ["Jaká písmena se píší křídou na dveře na Tři králové?", "k m b|k+m+b"], ["Která světice chodila v bílém 13. prosince a kontrolovala pořádek?", "lucie|svatá lucie"],
-  ["Co se dává pod ubrus na Štědrý den pro hojnost?", "peníze|mince|šupina"], ["Co znamená, když lodička ze skořápky dopluje doprostřed mísy?", "cestování|cesta|odejde z domu"], ["Co znamená, když se v rozkrojeném jablku objeví křížek?", "nemoc|smrt|neštěstí"],
-  ["Kdo chodí s Mikulášem kromě anděla?", "čert|čerti"], ["Na co zvoní rodiče, když už je u stromečku naděleno?", "zvonek|zvoneček"], ["Jaký stromek se nejčastěji zdobí v Česku?", "smrk|jedle|borovice"],
-  ["Kdy se podle tradice odstrojuje vánoční stromeček?", "na tři krále|6. ledna|6.1."], ["Jak se jmenuje slavný mechanický betlém v Třebechovicích?", "proboštův betlém|třebechovický betlém"], ["Jakou větvičku si lidé věší nad dveře pro štěstí?", "jmelí"],
-  ["Jaká barva jmelí se nejčastěji prodává jako nabarvená?", "zlatá|zelená"], ["Kolik dní trvá advent nejvíce?", "28"], ["Jak se jmenuje den před Štědrým dnem (23. prosince)?", "štědrý předvečer|23. prosince"],
-  ["Které domácí zvíře mělo podle pověry o půlnoci mluvit lidskou řečí?", "dobytek|kráva|kůň|zvířata"], ["Jaký hudební nástroj často drží andělé na vánočních ozdobách?", "trubka|harfa|housle"], ["Co se tradičně věší na špičku vánočního stromečku?", "hvězda|špička"],
-  ["Z jakého materiálu jsou nejznámější české vánoční ozdoby ze Dvora Králové?", "sklo"], ["Jak se říká prskající drátěné tyčince, která se zapaluje u stromečku?", "prskavka"], ["Co si děti píší Ježíškovi před Vánocemi?", "dopis|přání|seznam přání"],
-  ["Jak se jmenuje předvánoční kalendář s 24 okénky?", "adventní kalendář"], ["Který měsíc je v roce poslední a patří Vánocům?", "prosinec"], ["Která ryba je nejtradičnější na českém štědrovečerním stole?", "kapr"],
-  ["Jaká příloha se v Česku nejčastěji podává ke smaženému kaprovi?", "bramborový salát|salát"], ["Jak se jmenuje staročeské vánoční jídlo z krup a hub?", "kuba|černý kuba"], ["Jak se jmenuje sladké pletené vánoční pečivo?", "vánočka"],
-  ["Které cukroví má tvar půlměsíce a obaluje se ve vanilkovém cukru?", "vanilkové rohlíčky|rohlíčky"], ["Jaké cukroví se slepuje marmeládou a posypává cukrem?", "linecké|linecké cukroví"], ["Jak se jinak říká cukroví 'včelí úly'?", "vosí hnízda"],
-  ["Z jakého přírodního sladidla se pečou tradiční perníčky?", "med"], ["Jaký horký alkoholický nápoj z vína a koření voní na trzích?", "svařák|svařené víno"], ["Jak se jmenuje sladký vánoční likér ze žloutků a rumu?", "vaječňák|vaječný koňak|vaječný likér"],
-  ["Jaké koření připomíná hvězdičku a dává se do svařáku?", "badyán"], ["Která polévka se tradičně podává na Štědrý večer?", "rybí|rybí polévka"], ["Jak se jmenuje cukroví připomínající medvědí tlapky?", "pracny|medvědí tlapky"],
-  ["Jaké sušené ovoce se tradičně dává do vánočky?", "rozinky|hrozinky"], ["Jak se jmenuje německé vánoční pečivo obalené v cukru?", "štola|vánoční štola"], ["Jak se jmenuje italská vysoká vánoční bábovka?", "panettone"],
-  ["Jaké koření v podobě sušených poupat se píchá do pomerančů?", "hřebíček"], ["Jaká voňavá kůra tropického stromu patří do perníčků?", "skořice"], ["Která drůbež se jí na Vánoce v USA a Británii místo kapra?", "krocan|krůta"],
-  ["Jaká je hlavní ingredience cukroví zvaného kokosky?", "kokos"], ["Jaký horký nápoj s rumem, čajem a kořením se pije na trzích?", "punč"], ["Z čeho se dělá tradiční bílá poleva na zdobení perníčků?", "bílek a cukr|bílková|cukr a bílek"],
-  ["Jaká omáčka se tradičně podává k rybě na černo?", "švestková|povidlová|černá omáčka"], ["Co se v Česku často smaží místo kapra pro ty, co nejedí ryby?", "řízek|vinná klobása"], ["Jak se jmenuje stočená masová specialita, která se peče na Vánoce?", "vinná klobása"],
-  ["Z jakých ořechů se nejčastěji pečou vanilkové rohlíčky?", "vlašské|vlašský ořech|lískové"], ["Jaké malé kuličky z piškotů, kakaa a rumu jsou nepečeným cukrovím?", "rumové kuličky|rafaelo"], ["Jaké cukroví má uprostřed marmeládu a jmenuje se podle rakouského města?", "linecké|linecké koláčky"],
-  ["Jaké bílé cukroví se peče jen z bílků a cukru?", "sněhové pusinky|pusinky"], ["Jaká zelenina nesmí chybět v klasickém bramborovém salátu kromě brambor?", "mrkev|hrášek|okurka|cibule|celer"], ["Jaké sladké ovoce se dává do křížal?", "jablko|hruška|švestka"],
-  ["Z kolika pramenů se nejčastěji plete klasická česká vánočka?", "9|devět|6|šest"], ["Co se dává do těsta perníčků, aby nakynuly?", "jedlá soda|prášek do pečiva|kypřicí prášek"], ["Jaký ořech se tradičně dává na vršek vánočky před pečením?", "mandle"],
-  ["Jak se jmenuje sladký bílý krém z medu a ořechů prodávaný na trzích?", "turecký med"], ["Jak se jmenuje horký nápoj z rumu a horké vody s citronem?", "grog"], ["Které zelené koření se někdy přidává do vánočního punče a perníku?", "kardamom|anýz"],
-  ["Jak se jmenuje cukroví z odpalovaného těsta plněné krémem?", "věnečky|větrníky"], ["Jaký tuk se tradičně používá do poctivého vánočního cukroví?", "máslo"], ["Co se jí na Štědrý den v Polsku jako polévka z červené řepy?", "boršč"],
-  ["Jaký dezert se tradičně zapaluje rumem v Británii?", "vánoční pudink|pudink"], ["Jak se jmenuje francouzský vánoční dort ve tvaru polena?", "vánoční poleno|buche de noel"], ["Která ryba se kromě kapra v Česku často dává na štědrovečerní stůl?", "losos|pstruh|candát|filé"],
-  ["Jak se jmenuje kulaté cukroví z ořechů s krémem a čokoládovou polevou?", "išelské dortíčky|išelky"], ["Jaké ovoce z tropů voní o Vánocích v každé domácnosti?", "mandarinka|pomeranč"], ["Co se dává dovnitř vosích hnízd kromě krému?", "piškot"],
-  ["Jak se říká ořechovému cukroví pečenému ve formičkách ve tvaru skořápek?", "ořechy|plněné ořechy"], ["Který teplý nealkoholický nápoj z jablek se pije na trzích?", "horký mošt|mošt|jablečný mošt"], ["Jak se jmenuje sladké pečivo z lístkového těsta s jablky a skořicí?", "štrúdl|závin"],
-  ["Jaký nápoj se tradičně pije o půlnoci na Silvestra?", "šampaňské|sekt|bohemia sekt"], ["Jak se jmenuje slavná pohádka z roku 1973 s Libuší Šafránkovou?", "tři oříšky pro popelku|popelka"], ["Jak se jmenoval kůň Popelky v Třech oříšcích?", "jurášek"],
-  ["Jak se jmenovala sova v Třech oříšcích pro Popelku?", "rozárka"], ["Jak se jmenuje hlavní dětský hrdina filmu Sám doma?", "kevin|kevin mccallister"], ["Do kterého města letěla rodina v prvním díle Sám doma?", "paříž|paris"],
-  ["Jak se jmenuje zelený chlupatý tvor, který chtěl ukrást Vánoce?", "grinch"], ["Jak se jmenoval anděl v pohádce Anděl Páně?", "petronel"], ["Jak se jmenoval čert v pohádce Anděl Páně?", "uriáš"],
-  ["Z jakého filmu je hláška 'Kde udělali soudruzi z NDR chybu'?", "pelíšky"], ["Jak se jmenovala hlavní dívka v pohádce Mrazík?", "nastěnka"], ["Jak se jmenoval nápadník Nastěnky v pohádce Mrazík?", "ivánek|ivan"],
-  ["Jakou věc chtěl Máchal vrátit v pohádce S čerty nejsou žerty?", "kabát|kožich"], ["Jak se jmenuje animovaný film o vlaku na severní pól?", "polární expres|polar express"], ["Kdo v Byl jednou jeden král řekl, že má krále rád jako sůl?", "maruška"],
-  ["Jak se jmenuje pohádka s princeznou Krasomilou a králem Miroslavem?", "pyšná princezna"], ["Jakou přezdívku měli zloději Harry a Marv v Sám doma 1?", "mokří banditi"], ["Která herečka hrála princeznu Ladu se zlatou hvězdou?", "marie kyselková|kyselková"],
-  ["Jak se jmenoval pes Grinche?", "max"], ["V jaké pohádce hraje čert Janek a mlynářův syn Petr?", "s čerty nejsou žerty"], ["Jak se jmenuje pohádka s princeznou Jasněnkou?", "o princezně jasněnce a létajícím ševci|jasněnka"],
-  ["Jak se jmenuje město, kde se odehrává Sám doma 2?", "new york"], ["Jakou barvu šatů měla Popelka na plese v Třech oříšcích?", "růžová|bílá"], ["Kdo hrál prince v Třech oříšcích pro Popelku?", "pavel trávníček|trávníček"],
-  ["Jak se jmenovala zlá sestra Nastěnky v Mrazíkovi?", "marfuša"], ["V jakém domku bydlela Baba Jaga v Mrazíkovi?", "na kuří nožce|chaloupka na kuří nožce"], ["Kdo hrál krále Já I. v pohádce Byl jednou jeden král?", "jan werich|werich"],
-  ["Kdo hrál čerta Uriáše v Anděl Páně?", "jiří dvořák|dvořák"], ["Kdo hrál anděla Petronela v Anděl Páně?", "ivan trojan|trojan"], ["Jak se jmenuje pohádka, kde kovář Mikeš hledá siláky?", "o statečném kováři"],
-  ["Jak se jmenuje pohádka, kde hraje hlavní roli čert Bonifác?", "čertí brko"], ["Jaký vánoční akční film s Brucem Willisem se odehrává v mrakodrapu Nakatomi?", "smrtonosná past|die hard"], ["Jak se jmenuje romantický vánoční film s Hughem Grantem (Love Actually)?", "láska nebeská"],
-  ["Jak se jmenuje animovaná pohádka od Disneyho se sestrami Elsou a Annou?", "ledové království|frozen"], ["Jak se jmenuje veselý sněhulák z Ledového království?", "olaf"], ["Jak se jmenuje sob z Ledového království?", "sven"],
-  ["Ve které pohádce zpívají 'Dělání, dělání, všechny smutky zahání'?", "princové jsou na draka"], ["Z jaké pohádky je písnička 'Není nutno, aby bylo přímo veselo'?", "tři veteráni"], ["Jaké tři kouzelné věci dostali vojáci v Třech veteránech?", "klobouk harfička měšec|cylindr harfa měšec"],
-  ["Kdo hrál tatínka Šebka v Pelíškách?", "miroslav donutil|donutil"], ["Kdo hrál tatínka Krause v Pelíškách?", "jiří kodet|kodet"], ["Jaký předmět se rozpustil v horkém kafi v Pelíškách?", "lžička|nerozbitná lžička|umělohmotná lžička"],
-  ["Jak se jmenuje film z roku 1982 'S tebou mě baví...'?", "svět|s tebou mě baví svět"], ["Kam odjeli tátové s dětmi v komedii S tebou mě baví svět?", "na hory|do beskydu|beskydy|na chalupu"], ["Jak se jmenuje pohádka s princeznou Arabelou a kouzelným prstenem?", "arabela"],
-  ["Jak se jmenoval zlý čaroděj v Arabele?", "rumburak"], ["Která pohádka má v názvu 'Šíleně smutná...'?", "princezna|šíleně smutná princezna"], ["Kdo hrál šíleně smutnou princeznu?", "helena vondráčková|vondráčková"],
-  ["Kdo hrál prince Václava v Šíleně smutné princezně?", "václav neckář|neckář"], ["Jak se jmenuje pohádka, kde se čerti váží na váze hříšníků?", "s čerty nejsou žerty"], ["Jak se jmenuje zlá macecha v S čerty nejsou žerty?", "dorota máchalová|máchalová"],
-  ["Jak se jmenuje pohádka s vodníkem a čertíkem z mlýna?", "princezna ze mlejna"], ["Jak se jmenuje hlavní hrdinka v Princezně ze mlejna?", "eliška"], ["Jak se jmenuje mládenec z Princezny ze mlejna?", "jindřich"],
-  ["Který režisér natočil Princeznu ze mlejna a Z pekla štěstí?", "zdeněk troška|troška"], ["Jak se jmenuje hlavní postava v americkém filmu Vánoční skřítek (Elf)?", "buddy"], ["Jak se jmenuje lakomec z Dickensovy Vánoční koledy?", "scrooge|ebenezer scrooge|vydřigroš"],
-  ["Kolik duchů navštívilo lakomce Scrooge ve Vánoční koledě?", "4|čtyři|3|tři"], ["Jak se jmenuje česká pohádka o Plaváčkovi a třech zlatých vlasech?", "tři zlaté vlasy děda vševěda"], ["Jakou známou větou končí většina českých pohádek ('Zazvonil zvonec a ...')?", "pohádky je konec"],
-  ["Jak se jmenuje vánoční animák na Netflixu o pošťákovi a výrobci hraček?", "klaus"], ["Jak se jmenuje rakouská koleda začínající 'Tichá noc, svatá noc'?", "tichá noc|silent night"], ["Doplň koledu: 'Půjdem spolu do Betléma, dujdaj, dujdaj, ...'", "dujdaj dá|dá"],
-  ["Jak se jmenuje sob Santa Clause s červeným nosem?", "rudolf|rudolph"], ["Která zpěvačka nazpívala 'All I Want for Christmas Is You'?", "mariah carey|carey"], ["Která skupina nazpívala hit 'Last Christmas'?", "wham|wham!"],
-  ["Kdo složil Českou mši vánoční ('Hej, mistře')?", "jakub jan ryba|ryba"], ["Ve které oblasti ve Finsku má sídlo Santa Claus?", "laponsko|rovaniemi"], ["Jak se jmenuje dědeček, který nosí dárky v Rusku?", "děda mráz"],
-  ["Jak se jmenují alpské rohaté příšery v Rakousku?", "krampus"], ["Jak se jmenuje čarodějnice nosící dárky v Itálii?", "befana|la befana"], ["Kudy vstupuje Santa Claus do domu?", "komínem|komín"],
-  ["Co nechávají americké děti u stromečku Santovi?", "mléko a sušenky|sušenky|mléko|cookies"], ["Doplň koledu: 'Nesem vám noviny, poslouchejte, z betlémské krajiny, ...'", "pozor dejte"], ["Jak se anglicky řekne píseň 'Rolničky, rolničky'?", "jingle bells"],
-  ["Kolik sobů táhne sáně Santa Clause včetně Rudolfa?", "9|devět"], ["Ve kterém městě se podle Bible narodil Ježíš?", "betlém"], ["Který zpěvák nazpíval slavnou píseň 'Půlnoční'?", "václav neckář|neckář"],
-  ["Kdo nazpíval českou 'Purpuru' s Jiřím Šlitrem?", "jiří suchý|suchý"], ["Kdo pomáhá Santa Clausovi v dílně na hračky?", "skřítci|elfové|elf|skřítek"], ["Který svatý inspiroval postavu Santa Clause?", "mikuláš|svatý mikuláš"],
-  ["Doplň koledu: 'Narodil se Kristus Pán, ...'", "veselme se"], ["Doplň koledu: 'Štědrej večer nastal, ...'", "koledy přichystal"], ["Doplň koledu: 'Jak jsi krásné, neviňátko, ...'", "vprostřed bídy nebožátko"],
-  ["Který český zpěvák nazpíval 'Vánoce, Vánoce přicházejí'?", "karel gott|gott"], ["Jak se jmenuje zpěvák z kapely Wham!, který nazpíval Last Christmas?", "george michael"], ["Který britský zpěvák nazpíval vánoční hit 'Driving Home for Christmas'?", "chris rea"],
-  ["Který kanadský zpěvák je známý slavným vánočním albem 'Christmas'?", "michael bublé|bublé"], ["Jak se jmenuje klasický vánoční balet od Čajkovského?", "louskáček"], ["Jak se jmenuje vnučka Dědy Mráze?", "sněhurka"],
-  ["Které zvíře zahřívá jesličky v Betlémě?", "osel|vůl|ovečka"], ["Jak se jmenovala matka Ježíše?", "marie|panna marie"], ["Jak se jmenoval pěstoun (otec) Ježíše?", "josef|svatý josef"],
-  ["Který anděl zvěstoval Marii narození Ježíše?", "gabriel|archanděl gabriel"], ["Který král chtěl podle Bible najít novorozeného Ježíše?", "herodes"], ["Doplň hit Jana Ledeckého: 'Sliby se maj plnit ...'", "o vánocích"],
-  ["Kdo zpívá vánoční píseň 'Vánoční' s Richardem Krajčem (Kryštof)?", "karel gott|gott"], ["Která česká zpěvačka nazpívala album 'Bílé Vánoce'?", "lucie bílá|bílá"], ["Doplň anglickou koledu: 'We Wish You a Merry ...'", "christmas"],
-  ["Doplň píseň: 'Štěstí, zdraví, pokoj svatý ...'", "vinšujeme vám"], ["Jaký hudební nástroj doprovází pastýře v koledě 'Pásli ovce valaši'?", "dudy|fujara|píšťalka"], ["Jak se jmenuje slavná píseň Johna Lennona 'Happy Xmas (...)'?", "war is over"],
-  ["Jak se jmenuje skupina, která nazpívala 'Merry Xmas Everybody'?", "slade"], ["Jaká píseň od Binga Crosbyho je nejprodávanějším singlem historie ('White ...')?", "christmas|white christmas"], ["Který zpěvák nazpíval 'Feliz Navidad'?", "jose feliciano|feliciano"],
-  ["Co znamená španělsky 'Feliz Navidad'?", "veselé vánoce|šťastné vánoce"], ["Co znamená německy 'Frohe Weihnachten'?", "veselé vánoce"], ["Co znamená francouzsky 'Joyeux Noël'?", "veselé vánoce"],
-  ["Jak se jmenuje finský Santa Claus?", "joulupukki"], ["Jak se říká Santa Clausovi ve Velké Británii?", "father christmas"], ["Kdo nosí dárky dětem v Nizozemsku 5. prosince?", "sinterklaas"],
-  ["Jaké barvy má tradičně oblek Santa Clause?", "červená a bílá|červená"], ["Jak se jmenuje slavná reklama s červeným vánočním kamionem?", "coca cola|cocacola"], ["Co má Santa Claus přes rameno plné dárků?", "pytel"],
-  ["Čím jezdí Santa Claus po obloze?", "sáně|saně"], ["Jaký zvuk dělá Santa Claus, když se směje?", "ho ho ho|hohoho"], ["Kolik cípů má každá skutečná sněhová vločka?", "6|šest"],
-  ["Jak se nazývá den kolem 21. prosince, kdy je nejkratší den?", "zimní slunovrat|slunovrat"], ["Jaká je v Česku minimální hloubka dezénu zimních pneu u osobáku (v mm)?", "4|4 mm|čtyři"], ["Jak se nazývá poslední den v roce (31. prosince)?", "silvestr"],
-  ["Z jaké země pochází tradice zdobení vánočního stromečku?", "německo"], ["Který jehličnan se nejčastěji kupuje jako stromeček a nepíchá tolik?", "jedle|kavkazská jedle"], ["Jak se říká neviditelnému ledu na silnici v zimě?", "černý led|náledí"],
-  ["Která barva je nejvíc spojena se Santa Clausem?", "červená"], ["Co se nejčastěji používá k posypu zasněžených dálnic?", "sůl|posypová sůl"], ["Jaká je teplota bodu mrazu vody ve stupních Celsia?", "0|nula"],
-  ["Jak se jmenuje známý vánoční květ s červenými listy?", "vánoční hvězda|poinsettie"], ["Jak se jmenuje největší hora České republiky?", "sněžka"], ["Které pohoří je nejvyšší v Evropě (pokud nepočítáme Kavkaz)?", "alpy"],
-  ["Jak se nazývá sesuv velké masy sněhu ze svahu?", "lavina"], ["Jak se jmenuje obydlí ze sněhových kvádrů, které staví Inuité?", "iglú"], ["Který pták neumí létat, ale skvěle plave v ledové vodě?", "tučňák"],
-  ["Na kterém pólu žijí lední medvědi?", "severní|severní pól|arktida"], ["Na kterém pólu žijí tučňáci?", "jižní|jižní pól|antarktida"], ["Jak se říká zimnímu spánku medvědů nebo ježků?", "hibernace"],
-  ["Jak se jmenuje barevný světelný úkaz na zimní obloze na severu?", "polární záře|aurora"], ["Jak se říká zmrzlé vodě visící ze střechy jako špička?", "rampouch"], ["Jak se říká silnému zimnímu větru se sněhem?", "vánice|sněhová bouře|blizzard"],
-  ["Jaký zimní ptáček má typickou červenou hruď?", "hýl|hýl obecný|červenka"], ["Která jehličnatá dřevina na zimu opadává?", "modřín"], ["Jak se jmenuje nejchladnější kontinent na Zemi?", "antarktida"],
-  ["Jaký měsíc je v Česku statisticky nejchladnější?", "leden"], ["Jak se říká bílé vrstvě ledu, která se ráno udělá na autě a trávě?", "jinovatka|námraza|mráz"], ["Jaká je teplota varu vody, když si v zimě vaříš čaj (ve °C)?", "100|sto"],
-  ["Které zvíře táhne psí spřežení na severu?", "husky|malamut|pes"], ["Jak se jmenuje bílý medvěd žijící v Arktidě?", "lední medvěd"], ["Co se stane s vodou, když zmrzne – zvětší nebo zmenší objem?", "zvětší"],
-  ["Jak se jmenuje věda, která zkoumá počasí?", "meteorologie"], ["Jakou barvu má ve skutečnosti kůže pod bílou srstí ledního medvěda?", "černá"], ["Jak se říká bílému zajíci, který v zimě mění barvu srsti?", "zajíc bělák|bělák"],
-  ["Který živočich si na zimu schovává oříšky do dutin stromů?", "veverka"], ["Jak se nazývá nejsevernější bod Země?", "severní pól"], ["Jaké je chemické označení vody, ze které vzniká sníh?", "h2o"],
-  ["Jak se říká ledovému dešti, který okamžitě namrzá na silnici?", "ledovka"], ["Jaký je nejvyšší vrchol Alp?", "mont blanc"], ["Jak se jmenuje zimní období bez slunce za polárním kruhem?", "polární noc"],
-  ["Který strom má šišky, které rostou směrem nahoru?", "jedle"], ["Který strom má dlouhé jehlice po dvou ve svazečku?", "borovice"], ["Jak se jmenuje stroj, který upravuje lyžařské sjezdovky?", "rolba"],
-  ["Jak se jmenuje bílý krystalický prášek padající z mraků v zimě?", "sníh"], ["Jaký předmět se používá na odhrnování sněhu z chodníku?", "lopata|hrablo"], ["Co se dává na boty při chůzi po zledovatělých horách?", "mačky|nesmeky"],
-  ["Jak se říká hromadě navátého sněhu u silnice?", "závěj"], ["Jaké roční období nastává po zimě?", "jaro"], ["Jaké roční období předchází zimě?", "podzim"],
-  ["Který den v prosinci začíná astronomická zima?", "21|21.|21.12|21. prosince"], ["V jakém státě se slaví Vánoce v létě na pláži?", "austrálie|nový zéland"], ["Které město v Německu je proslulé jedním z nejstarších vánočních trhů (Christkindlesmarkt)?", "norimberk"],
-  ["V jaké zemi lidé na Vánoce tradičně jedí kuře z KFC?", "japonsko"], ["Ve kterém městě stojí slavný vánoční strom před Rockefellerovým centrem?", "new york"], ["Kde se v roce 1818 poprvé zpívala koleda Tichá noc (země)?", "rakousko"],
-  ["Která země daruje každý rok Londýnu vánoční strom na Trafalgar Square?", "norsko"], ["Kdy se slaví pravoslavné Vánoce podle juliánského kalendáře?", "7. ledna|7.1.|7"], ["Jak se jmenuje tradiční španělská vánoční loterie s obří výhrou?", "el gordo"],
-  ["Co dělají lidé ve Španělsku o půlnoci na Silvestra při každém úderu zvonu?", "jí hrozny|hroznové víno|12 hroznů"], ["Kdy dostávají dárky děti ve Španělsku nejčastěji?", "na tři krále|6. ledna"], ["Jak se jmenuje židovský svátek světel slavící se v prosinci?", "chanuka"],
-  ["Jak se jmenuje svícen používaný o svátku Chanuka?", "menora|chanukija"], ["V které zemi se o Vánocích schovávají košťata kvůli čarodějnicím?", "norsko"], ["V které zemi se na vánoční stromeček věší ozdoba okurky (Weihnachtsgurke)?", "německo|usa"],
-  ["Ve kterém městě stojí slavný velký vánoční strom na Staroměstském náměstí?", "praha"], ["Jaká barva je typická pro skotský vánoční kostkovaný vzor (tartan)?", "červená|zelená"], ["Ve které zemi vznikly v 19. století první vánoční pohlednice?", "anglie|velká británie|británie"],
-  ["Během které války proběhlo slavné vánoční příměří v roce 1914?", "první světová|1. světová"], ["Jaký sport si zahráli vojáci při vánočním příměří v roce 1914?", "fotbal"], ["Jak se jmenuje slavné město ve Francii zvané 'hlavní město Vánoc'?", "štrasburk|strasbourg"],
-  ["V jakém století se v Česku rozšířily vánoční stromečky?", "19|19. století"], ["V jakém českém městě byl v roce 1924 postaven první veřejný vánoční strom republiky?", "brno"], ["Jak se jmenuje spisovatel, který stál za prvním vánočním stromem v Brně?", "rudolf těsnohlídek|těsnohlídek"],
-  ["Jak se jmenuje slavný vánoční trh ve Vídni před radnicí?", "christkindlmarkt|rathausplatz"], ["Které polské město má slavné vánoční trhy na Hlavním náměstí (Rynek Główny)?", "krakov"], ["Jak se jmenuje tradiční švédská vánoční koza ze slámy?", "gävle|vánoční koza|julbocken"],
-  ["Kdy se ve Švédsku slaví svátek svaté Lucie?", "13. prosince|13.12."], ["Jaký svátek se slaví v USA a Británii 26. prosince?", "boxing day"], ["Co si lidé v Británii tradičně tahají u štědrovečerního stolu (praskací trubička)?", "cracker|christmas cracker"],
-  ["Co bývá uvnitř britského Christmas cracker kromě vtipu?", "papírová koruna|koruna|dáreček"], ["Jak se říká polskému Štědrému večeru?", "wigilia"], ["Kolik chodů má tradiční polská štědrovečerní večeře?", "12|dvanáct"],
-  ["Co si Poláci lámou před večeří na Štědrý večer?", "oplatka|oplatek"], ["Jak se jmenuje tradiční slovenská vánoční polévka z kysaného zelí?", "kapustnica"], ["Která země má vánoční trpaslíky jménem Nisse?", "dánsko|norsko"],
-  ["Jak se jmenuje vánoční postava v Islandu (13 bratrů)?", "yule lads|jólasveinar"], ["Která americká firma pomohla ve 30. letech zpopularizovat dnešní podobu Santa Clause?", "coca cola|cocacola"], ["Který anglický spisovatel napsal novelu Vánoční koleda?", "charles dickens|dickens"],
-  ["Který dánský pohádkář napsal pohádku Děvčátko se sirkami?", "hans christian andersen|andersen"], ["Jak se jmenuje hlavní město Laponska ve Finsku?", "rovaniemi"], ["Jak se jmenuje slavný vánoční trh v Drážďanech?", "striezelmarkt"],
-  ["Co znamená zkratka 'Xmas'?", "vánoce|christmas"], ["Které písmeno řecké abecedy představuje 'X' ve slově Xmas?", "chí|chi"], ["Kdy začíná církevní rok?", "první adventní neděli|1. adventní neděle|adventem"],
-  ["Jak se jmenuje starý římský zimní svátek, ze kterého vychází část vánočních zvyků?", "saturnálie"], ["Ve které zemi je tradicí půst na Štědrý den až do první hvězdy?", "polsko|česko|slovensko"], ["Jak se jmenuje slavná hvězda, která vedla Tři krále?", "betlémská hvězda"],
-  ["V jakém roce se narodil Ježíš podle našeho letopočtu (přibližně)?", "0|1"], ["Kolik dní je mezi Štědrým dnem a Silvestrem?", "7|sedm"], ["Jak se jmenuje první den nového roku (1. ledna)?", "nový rok"],
-  ["Ve kterém roce vyšla hra Euro Truck Simulator 2?", "2012"], ["Jak se jmenuje český výrobce hry Euro Truck Simulator 2?", "scs software|scs"], ["Jak se nazývá každoroční vánoční event od SCS Software na World of Trucks?", "christmas winterland|winterland|christmas event"],
-  ["Jak se jmenuje náš firemní tučňák, který v tomto eventu vede vánoční obchod?", "pingi"], ["Která dvě města v ETS2 tvoří nejslavnější a nejucpanější silnici na TruckersMP?", "calais duisburg|duisburg calais"], ["Která švédská značka kamionů má ve znaku gryfa?", "scania"],
-  ["Která švédská značka kamionů má ve znaku šipku v kruhu?", "volvo"], ["Která německá značka kamionů má ve znaku třícípou hvězdu?", "mercedes|mercedes benz"], ["Která německá značka kamionů má ve znaku lva?", "man"],
-  ["Která nizozemská značka kamionů se skládá ze tří písmen?", "daf"], ["Která italská značka kamionů vyrábí model S-Way a Stralis?", "iveco"], ["Která francouzská značka kamionů má ve znaku kosočtverec?", "renault"],
-  ["Jak se jmenuje nejznámější česká značka nákladních aut z Kopřivnice?", "tatra"], ["Jaká je maximální povolená rychlost kamionu na českých dálnicích (v km/h)?", "80"], ["Jaká je maximální povolená rychlost na serveru Simulation 1 v TruckersMP (v km/h)?", "110"],
-  ["Jak se jmenuje zařízení v kamionu, které zaznamenává dobu jízdy a odpočinku?", "tachograf"], ["Jak se říká brzdě na převodovce kamionu, která šetří běžné brzdy z kopce?", "retardér|motorová brzda"], ["Jak se jmenuje kapalina na snižování emisí u dieselových kamionů?", "adblue"],
-  ["Co musí řidič nasadit na kola kamionu při extrémním sněhu v horách?", "sněhové řetězy|řetězy"], ["Jaký je v ETS2 nejznámější model kamionu značky Mercedes-Benz?", "actros"], ["Jaký je nejsilnější sériový model Volvo v ETS2 (řada)?", "fh|fh16"],
-  ["Jak se jmenuje nová řada kamionů DAF oceněná jako Truck of the Year?", "xg|xg+|xf"], ["Jak se jmenuje multiplayerová modifikace pro ETS2 a ATS?", "truckersmp|tmp"], ["Jak se jmenuje americký bratr hry Euro Truck Simulator 2?", "american truck simulator|ats"],
-  ["Které DLC pro ETS2 přidává Česko, Polsko a Slovensko?", "going east"], ["Které DLC pro ETS2 přidává Dánsko, Norsko a Švédsko?", "scandinavia|skandinávie"], ["Které DLC pro ETS2 přidává Španělsko a Portugalsko?", "iberia"],
-  ["Které DLC pro ETS2 přidává Řecko?", "greece|řecko"], ["Které DLC pro ETS2 přidává Chorvatsko, Srbsko a Bosnu?", "west balkans|západní balkán"], ["Které DLC pro ETS2 přidává Itálii?", "italia|itálie"],
-  ["Které DLC pro ETS2 přidává Francii?", "vive la france|francie"], ["Jak se jmenuje aplikace na logování zakázek z ETS2 kromě TruckyApp?", "trucksbook"], ["Kolik kilometrů má zhruba celá trasa z Prahy do Brna po D1?", "200|205|210"],
-  ["Jaké označení má hlavní česká dálnice spojující Prahu a Brno?", "d1"], ["Který horský průsmyk v Alpách spojuje Rakousko a Itálii?", "brenner|brennerský průsmyk"], ["Který slavný podmořský tunel spojuje Francii a Velkou Británii?", "eurotunel|kanál la manche"],
-  ["Na které straně silnice se jezdí ve Velké Británii?", "vlevo|levé|nalevo"], ["Jakou barvu mají v Česku dálniční značky?", "zelená"], ["Jakou barvu mají dálniční značky v Německu?", "modrá"],
-  ["Jak se říká dlouhému kamionu se dvěma návěsy (např. ve Skandinávii)?", "hct|double|silniční vlak"], ["Jak se jmenuje část tahače, kde řidič spí?", "kabina|spací kabina|lůžko"], ["Jaké světlo na střeše kamionu bliká oranžově při nadrozměrném nákladu?", "maják"],
-  ["Jaká je nejčastější barva pistole na naftu na čerpací stanici?", "černá"], ["Co znamená zkratka VTC ve světě ETS2?", "virtual trucking company|virtuální firma"], ["Jak se jmenuje systém proti zablokování kol při brzdění na ledu?", "abs"],
-  ["Jaká je v Česku maximální délka klasického kamionu s návěsem (v metrech)?", "16.5|16,5"], ["Kolik hodin může řidič kamionu v EU běžně řídit bez přestávky?", "4.5|4,5"], ["Jak dlouhou přestávku musí mít řidič kamionu po 4,5 hodinách jízdy (v minutách)?", "45"],
-  ["Který známý německý výrobce návěsů má ve znaku slona?", "schmitz|schmitz cargobull"], ["Který výrobce návěsů používá v ETS2 logo s korunkou?", "krone"], ["Jak se jmenuje český výrobce návěsů a nástaveb ze Senice na Hané?", "panav|schwarzmüller"],
-  ["Jaká barva je hlavní firemní barva našeho eventu (#FF2C57)?", "růžová|červená|karmínová"], ["Jak se jmenuje slavný alpský tunel ve Švýcarsku dlouhý téměř 17 km?", "gotthard|gotthardský tunel"], ["Které město v Polsku je známé obřím přístavem u Baltského moře?", "gdaňsk|štětín|gdyně"],
-  ["Které město v Nizozemsku má největší námořní přístav v Evropě?", "rotterdam"], ["Který zimní sport se hraje na ledě s pukem a hokejkou?", "hokej|lední hokej"], ["Který zimní sport spojuje běh na lyžích a střelbu z malorážky?", "biatlon"],
-  ["Jak se jmenuje olympijský sport na ledě s kameny a košťaty?", "curling"], ["Jaké prkno se používá na sjíždění sjezdovky bokem?", "snowboard"], ["Jak se jmenuje česká olympijská vítězka na snowboardu i lyžích?", "ester ledecká|ledecká"],
-  ["Jak se jmenuje slavná česká rychlobruslařka?", "martina sáblíková|sáblíková"], ["V jakém sportu soutěží skokani na můstku v Harrachově?", "skoky na lyžích"], ["Jak se jmenuje známý 50km závod na běžkách v Jizerských horách?", "jizerská 50|jizerská padesátka"],
-  ["Jak se jmenuje tradiční český zimní nápoj z horkého mléka a kakaa?", "kakao|horká čokoláda"], ["Co se tradičně jí v Česku na Nový rok 1. ledna pro peníze?", "čočka"], ["Jaká drůbež se podle pověry nemá jíst na Nový rok, aby neuletělo štěstí?", "kuře|drůbež|kachna|husa"],
-  ["Co se o půlnoci na Silvestra odpaluje na oblohu?", "ohňostroj|rachejtle|pyrotechnika"], ["Kolik dní má přestupný rok?", "366"], ["Kolik dní má běžný rok?", "365"],
-  ["Kolik dní má měsíc prosinec?", "31"], ["Jak se jmenuje pohádková bytost ze sněhu s mrkví místo nosu?", "sněhulák"], ["Z kolika koulí se nejčastěji staví sněhulák?", "3|tři"],
-  ["Co má sněhulák nejčastěji na hlavě místo čepice?", "hrnec|kyblík|klobouk"], ["Jaký teplý kus oblečení se nosí v zimě kolem krku?", "šála"], ["Jak se říká rukavicím, kde jsou všechny prsty pohromadě kromě palce?", "palčáky"],
-  ["Jak se jmenuje zimní čepice s kuličkou nahoře?", "kulich"], ["Jaký dřevěný dopravní prostředek používají děti na kopci ve sněhu?", "sáňky|sáně|boby"], ["Jak se jmenuje nejznámější český večerníček o dvou medvědech od Kolína?", "pojďte pane budeme si hrát"],
-  ["Jak se jmenuje město v Česku proslulé výrobou tradičních perníků?", "pardubice"], ["Jak se jmenuje známý vánoční závod otužilců ve Vltavě v Praze?", "memoriál alfreda nikodéma|otužilci"], ["Které znamení zvěrokruhu začíná 22. prosince?", "kozoroh"],
-  ["Které znamení zvěrokruhu končí 21. prosince?", "střelec"], ["Jak se jmenuje nejdelší noc v roce?", "zimní slunovrat"], ["Jaký dárek dostane zlobivé dítě od čerta místo sladkostí?", "uhlí|brambory"],
-  ["Co si lidé přejí přesně o půlnoci 1. ledna?", "šťastný nový rok|pf"]
-].map(([q, ans]) => ({ q, a: ans.split('|') }));
+const RAW_CHRISTMAS_QUESTIONS = `
+Jaký symbol se má objevit v rozkrojeném jablku pro zdraví?~hvězdička|hvězda
+Jaké zvíře uvidí ten, kdo se na Štědrý den postí?~zlaté prasátko|prasátko|zlaté prase|prase
+Kolik svíček má tradiční adventní věnec?~4|čtyři
+Jaký kov se lije do vody na Štědrý večer?~olovo
+Z čeho se dělají štědrovečerní lodičky se svíčkou?~ořech|skořápka|vlašský ořech
+Pod jakou rostlinou se o Vánocích líbá?~jmelí
+Jak se jmenuje větev třešně řezaná 4. prosince?~barborka
+Co se dává do peněženky z kapra pro dostatek peněz?~šupina
+Co házejí svobodné dívky přes rameno pro věštění svatby?~bota|střevíc|pantofel
+Kdo podle české tradice nosí dárky na Štědrý večer?~ježíšek
+Kterého prosince se slaví Štědrý den?~24|24.|24.12|24.12.|24. prosince
+Jak se jmenuje první svátek vánoční (25. prosince)?~boží hod|boží hod vánoční
+Kdo má svátek 26. prosince?~štěpán
+Kdy chodí v Česku Mikuláš s čertem a andělem?~5|5.|5.12|5.12.|5. prosince
+Jaká liturgická barva patří k adventu?~fialová
+Který svátek 6. ledna končí vánoční období?~tři králové|svátek tří králů
+Jaká jsou tři jména Tří králů?~kašpar melichar baltazar
+Jak se jmenuje mše v noci ze 24. na 25. prosince?~půlnoční|půlnoční mše
+Jak se jmenuje 4. adventní neděle?~zlatá|zlatá neděle
+Jak se jmenuje 1. adventní neděle?~železná|železná neděle
+Jak se jmenuje 2. adventní neděle?~bronzová|bronzová neděle
+Jak se jmenuje 3. adventní neděle?~stříbrná|stříbrná neděle
+Co znamená latinské slovo 'adventus'?~příchod
+Jak se jmenuje vyobrazení narození Ježíše s figurkami?~betlém|jesličky
+Jaké tři dary přinesli Tři králové Ježíškovi?~zlato kadidlo myrha|zlato myrha kadidlo
+Jakou barvu má svíčka na 3. adventní neděli (Gaudete)?~růžová
+Co se podle pověry nemá dělat během štědrovečerní večeře?~vstávat od stolu|vstávat|odejít od stolu
+Proč se u štědrovečerního stolu prostírá jeden talíř navíc?~pro pocestného|pro hosta|pro tuláka|pro nečekaného hosta
+Jaká písmena se píší křídou na dveře na Tři králové?~k m b|k+m+b
+Která světice chodila v bílém 13. prosince a kontrolovala pořádek?~lucie|svatá lucie
+Co se dává pod ubrus na Štědrý den pro hojnost?~peníze|mince|šupina
+Co znamená, když lodička ze skořápky dopluje doprostřed mísy?~cestování|cesta|odejde z domu
+Co znamená, když se v rozkrojeném jablku objeví křížek?~nemoc|smrt|neštěstí
+Kdo chodí s Mikulášem kromě anděla?~čert|čerti
+Na co zvoní rodiče, když už je u stromečku naděleno?~zvonek|zvoneček
+Jaký stromek se nejčastěji zdobí v Česku?~smrk|jedle|borovice
+Kdy se podle tradice odstrojuje vánoční stromeček?~na tři krále|6. ledna|6.1.
+Jak se jmenuje slavný mechanický betlém v Třebechovicích?~proboštův betlém|třebechovický betlém
+Jakou větvičku si lidé věší nad dveře pro štěstí?~jmelí
+Jaká barva jmelí se nejčastěji prodává jako nabarvená?~zlatá|zelená
+Kolik dní trvá advent nejvíce?~28
+Jak se jmenuje den před Štědrým dnem (23. prosince)?~štědrý předvečer|23. prosince
+Které domácí zvíře mělo podle pověry o půlnoci mluvit lidskou řečí?~dobytek|kráva|kůň|zvířata
+Jaký hudební nástroj často drží andělé na vánočních ozdobách?~trubka|harfa|housle
+Co se tradičně věší na špičku vánočního stromečku?~hvězda|špička
+Z jakého materiálu jsou nejznámější české vánoční ozdoby ze Dvora Králové?~sklo
+Jak se říká prskající drátěné tyčince, která se zapaluje u stromečku?~prskavka
+Co si děti píší Ježíškovi před Vánocemi?~dopis|přání|seznam přání
+Jak se jmenuje předvánoční kalendář s 24 okénky?~adventní kalendář
+Který měsíc je v roce poslední a patří Vánocům?~prosinec
+Která ryba je nejtradičnější na českém štědrovečerním stole?~kapr
+Jaká příloha se v Česku nejčastěji podává ke smaženému kaprovi?~bramborový salát|salát
+Jak se jmenuje staročeské vánoční jídlo z krup a hub?~kuba|černý kuba
+Jak se jmenuje sladké pletené vánoční pečivo?~vánočka
+Které cukroví má tvar půlměsíce a obaluje se ve vanilkovém cukru?~vanilkové rohlíčky|rohlíčky
+Jaké cukroví se slepuje marmeládou a posypává cukrem?~linecké|linecké cukroví
+Jak se jinak říká cukroví 'včelí úly'?~vosí hnízda
+Z jakého přírodního sladidla se pečou tradiční perníčky?~med
+Jaký horký alkoholický nápoj z vína a koření voní na trzích?~svařák|svařené víno
+Jak se jmenuje sladký vánoční likér ze žloutků a rumu?~vaječňák|vaječný koňak|vaječný likér
+Jaké koření připomíná hvězdičku a dává se do svařáku?~badyán
+Která polévka se tradičně podává na Štědrý večer?~rybí|rybí polévka
+Jak se jmenuje cukroví připomínající medvědí tlapky?~pracny|medvědí tlapky
+Jaké sušené ovoce se tradičně dává do vánočky?~rozinky|hrozinky
+Jak se jmenuje německé vánoční pečivo obalené v cukru?~štola|vánoční štola
+Jak se jmenuje italská vysoká vánoční bábovka?~panettone
+Jaké koření v podobě sušených poupat se píchá do pomerančů?~hřebíček
+Jaká voňavá kůra tropického stromu patří do perníčků?~skořice
+Která drůbež se jí na Vánoce v USA a Británii místo kapra?~krocan|krůta
+Jaká je hlavní ingredience cukroví zvaného kokosky?~kokos
+Jaký horký nápoj s rumem, čajem a kořením se pije na trzích?~punč
+Z čeho se dělá tradiční bílá poleva na zdobení perníčků?~bílek a cukr|bílková|cukr a bílek
+Jaká omáčka se tradičně podává k rybě na černo?~švestková|povidlová|černá omáčka
+Co se v Česku často smaží místo kapra pro ty, co nejedí ryby?~řízek|vinná klobása
+Jak se jmenuje stočená masová specialita, která se peče na Vánoce?~vinná klobása
+Z jakých ořechů se nejčastěji pečou vanilkové rohlíčky?~vlašské|vlašský ořech|lískové
+Jaké malé kuličky z piškotů, kakaa a rumu jsou nepečeným cukrovím?~rumové kuličky|rafaelo
+Jaké cukroví má uprostřed marmeládu a jmenuje se podle rakouského města?~linecké|linecké koláčky
+Jaké bílé cukroví se peče jen z bílků a cukru?~sněhové pusinky|pusinky
+Jaká zelenina nesmí chybět v klasickém bramborovém salátu kromě brambor?~mrkev|hrášek|okurka|cibule|celer
+Jaké sladké ovoce se dává do křížal?~jablko|hruška|švestka
+Z kolika pramenů se nejčastěji plete klasická česká vánočka?~9|devět|6|šest
+Co se dává do těsta perníčků, aby nakynuly?~jedlá soda|prášek do pečiva|kypřicí prášek
+Jaký ořech se tradičně dává na vršek vánočky před pečením?~mandle
+Jak se jmenuje sladký bílý krém z medu a ořechů prodávaný na trzích?~turecký med
+Jak se jmenuje horký nápoj z rumu a horké vody s citronem?~grog
+Které zelené koření se někdy přidává do vánočního punče a perníku?~kardamom|anýz
+Jak se jmenuje cukroví z odpalovaného těsta plněné krémem?~věnečky|větrníky
+Jaký tuk se tradičně používá do poctivého vánočního cukroví?~máslo
+Co se jí na Štědrý den v Polsku jako polévka z červené řepy?~boršč
+Jaký dezert se tradičně zapaluje rumem v Británii?~vánoční pudink|pudink
+Jak se jmenuje francouzský vánoční dort ve tvaru polena?~vánoční poleno|buche de noel
+Která ryba se kromě kapra v Česku často dává na štědrovečerní stůl?~losos|pstruh|candát|filé
+Jak se jmenuje kulaté cukroví z ořechů s krémem a čokoládovou polevou?~išelské dortíčky|išelky
+Jaké ovoce z tropů voní o Vánocích v každé domácnosti?~mandarinka|pomeranč
+Co se dává dovnitř vosích hnízd kromě krému?~piškot
+Jak se říká ořechovému cukroví pečenému ve formičkách ve tvaru skořápek?~ořechy|plněné ořechy
+Který teplý nealkoholický nápoj z jablek se pije na trzích?~horký mošt|mošt|jablečný mošt
+Jak se jmenuje sladké pečivo z lístkového těsta s jablky a skořicí?~štrúdl|závin
+Jaký nápoj se tradičně pije o půlnoci na Silvestra?~šampaňské|sekt|bohemia sekt
+Jak se jmenuje slavná pohádka z roku 1973 s Libuší Šafránkovou?~tři oříšky pro popelku|popelka
+Jak se jmenoval kůň Popelky v Třech oříšcích?~jurášek
+Jak se jmenovala sova v Třech oříšcích pro Popelku?~rozárka
+Jak se jmenuje hlavní dětský hrdina filmu Sám doma?~kevin|kevin mccallister
+Do kterého města letěla rodina v prvním díle Sám doma?~paříž|paris
+Jak se jmenuje zelený chlupatý tvor, který chtěl ukrást Vánoce?~grinch
+Jak se jmenoval anděl v pohádce Anděl Páně?~petronel
+Jak se jmenoval čert v pohádce Anděl Páně?~uriáš
+Z jakého filmu je hláška 'Kde udělali soudruzi z NDR chybu'?~pelíšky
+Jak se jmenovala hlavní dívka v pohádce Mrazík?~nastěnka
+Jak se jmenoval nápadník Nastěnky v pohádce Mrazík?~ivánek|ivan
+Jakou věc chtěl Máchal vrátit v pohádce S čerty nejsou žerty?~kabát|kožich
+Jak se jmenuje animovaný film o vlaku na severní pól?~polární expres|polar express
+Kdo v Byl jednou jeden král řekl, že má krále rád jako sůl?~maruška
+Jak se jmenuje pohádka s princeznou Krasomilou a králem Miroslavem?~pyšná princezna
+Jakou přezdívku měli zloději Harry a Marv v Sám doma 1?~mokří banditi
+Která herečka hrála princeznu Ladu se zlatou hvězdou?~marie kyselková|kyselková
+Jak se jmenoval pes Grinche?~max
+V jaké pohádce hraje čert Janek a mlynářův syn Petr?~s čerty nejsou žerty
+Jak se jmenuje pohádka s princeznou Jasněnkou?~o princezně jasněnce a létajícím ševci|jasněnka
+Jak se jmenuje město, kde se odehrává Sám doma 2?~new york
+Jakou barvu šatů měla Popelka na plese v Třech oříšcích?~růžová|bílá
+Kdo hrál prince v Třech oříšcích pro Popelku?~pavel trávníček|trávníček
+Jak se jmenovala zlá sestra Nastěnky v Mrazíkovi?~marfuša
+V jakém domku bydlela Baba Jaga v Mrazíkovi?~na kuří nožce|chaloupka na kuří nožce
+Kdo hrál krále Já I. v pohádce Byl jednou jeden král?~jan werich|werich
+Kdo hrál čerta Uriáše v Anděl Páně?~jiří dvořák|dvořák
+Kdo hrál anděla Petronela v Anděl Páně?~ivan trojan|trojan
+Jak se jmenuje pohádka, kde kovář Mikeš hledá siláky?~o statečném kováři
+Jak se jmenuje pohádka, kde hraje hlavní roli čert Bonifác?~čertí brko
+Jaký vánoční akční film s Brucem Willisem se odehrává v mrakodrapu Nakatomi?~smrtonosná past|die hard
+Jak se jmenuje romantický vánoční film s Hughem Grantem (Love Actually)?~láska nebeská
+Jak se jmenuje animovaná pohádka od Disneyho se sestrami Elsou a Annou?~ledové království|frozen
+Jak se jmenuje veselý sněhulák z Ledového království?~olaf
+Jak se jmenuje sob z Ledového království?~sven
+Ve které pohádce zpívají 'Dělání, dělání, všechny smutky zahání'?~princové jsou na draka
+Z jaké pohádky je písnička 'Není nutno, aby bylo přímo veselo'?~tři veteráni
+Jaké tři kouzelné věci dostali vojáci v Třech veteránech?~klobouk harfička měšec|cylindr harfa měšec
+Kdo hrál tatínka Šebka v Pelíškách?~miroslav donutil|donutil
+Kdo hrál tatínka Krause v Pelíškách?~jiří kodet|kodet
+Jaký předmět se rozpustil v horkém kafi v Pelíškách?~lžička|nerozbitná lžička|umělohmotná lžička
+Jak se jmenuje film z roku 1982 'S tebou mě baví...'?~svět|s tebou mě baví svět
+Kam odjeli tátové s dětmi v komedii S tebou mě baví svět?~na hory|do beskydu|beskydy|na chalupu
+Jak se jmenuje pohádka s princeznou Arabelou a kouzelným prstenem?~arabela
+Jak se jmenoval zlý čaroděj v Arabele?~rumburak
+Která pohádka má v názvu 'Šíleně smutná...'?~princezna|šíleně smutná princezna
+Kdo hrál šíleně smutnou princeznu?~helena vondráčková|vondráčková
+Kdo hrál prince Václava v Šíleně smutné princezně?~václav neckář|neckář
+Jak se jmenuje pohádka, kde se čerti váží na váze hříšníků?~s čerty nejsou žerty
+Jak se jmenuje zlá macecha v S čerty nejsou žerty?~dorota máchalová|máchalová
+Jak se jmenuje pohádka s vodníkem a čertíkem z mlýna?~princezna ze mlejna
+Jak se jmenuje hlavní hrdinka v Princezně ze mlejna?~eliška
+Jak se jmenuje mládenec z Princezny ze mlejna?~jindřich
+Který režisér natočil Princeznu ze mlejna a Z pekla štěstí?~zdeněk troška|troška
+Jak se jmenuje hlavní postava v americkém filmu Vánoční skřítek (Elf)?~buddy
+Jak se jmenuje lakomec z Dickensovy Vánoční koledy?~scrooge|ebenezer scrooge|vydřigroš
+Kolik duchů navštívilo lakomce Scrooge ve Vánoční koledě?~4|čtyři|3|tři
+Jak se jmenuje česká pohádka o Plaváčkovi a třech zlatých vlasech?~tři zlaté vlasy děda vševěda
+Jakou známou větou končí většina českých pohádek ('Zazvonil zvonec a ...')?~pohádky je konec
+Jak se jmenuje vánoční animák na Netflixu o pošťákovi a výrobci hraček?~klaus
+Jak se jmenuje rakouská koleda začínající 'Tichá noc, svatá noc'?~tichá noc|silent night
+Doplň koledu: 'Půjdem spolu do Betléma, dujdaj, dujdaj, ...'~dujdaj dá|dá
+Jak se jmenuje sob Santa Clause s červeným nosem?~rudolf|rudolph
+Která zpěvačka nazpívala 'All I Want for Christmas Is You'?~mariah carey|carey
+Která skupina nazpívala hit 'Last Christmas'?~wham|wham!
+Kdo složil Českou mši vánoční ('Hej, mistře')?~jakub jan ryba|ryba
+Ve které oblasti ve Finsku má sídlo Santa Claus?~laponsko|rovaniemi
+Jak se jmenuje dědeček, který nosí dárky v Rusku?~děda mráz
+Jak se jmenují alpské rohaté příšery v Rakousku?~krampus
+Jak se jmenuje čarodějnice nosící dárky v Itálii?~befana|la befana
+Kudy vstupuje Santa Claus do domu?~komínem|komín
+Co nechávají americké děti u stromečku Santovi?~mléko a sušenky|sušenky|mléko|cookies
+Doplň koledu: 'Nesem vám noviny, poslouchejte, z betlémské krajiny, ...'~pozor dejte
+Jak se anglicky řekne píseň 'Rolničky, rolničky'?~jingle bells
+Kolik sobů táhne sáně Santa Clause včetně Rudolfa?~9|devět
+Ve kterém městě se podle Bible narodil Ježíš?~betlém
+Který zpěvák nazpíval slavnou píseň 'Půlnoční'?~václav neckář|neckář
+Kdo nazpíval českou 'Purpuru' s Jiřím Šlitrem?~jiří suchý|suchý
+Kdo pomáhá Santa Clausovi v dílně na hračky?~skřítci|elfové|elf|skřítek
+Který svatý inspiroval postavu Santa Clause?~mikuláš|svatý mikuláš
+Doplň koledu: 'Narodil se Kristus Pán, ...'~veselme se
+Doplň koledu: 'Štědrej večer nastal, ...'~koledy přichystal
+Doplň koledu: 'Jak jsi krásné, neviňátko, ...'~vprostřed bídy nebožátko
+Který český zpěvák nazpíval 'Vánoce, Vánoce přicházejí'?~karel gott|gott
+Jak se jmenuje zpěvák z kapely Wham!, který nazpíval Last Christmas?~george michael
+Který britský zpěvák nazpíval vánoční hit 'Driving Home for Christmas'?~chris rea
+Který kanadský zpěvák je známý slavným vánočním albem 'Christmas'?~michael bublé|bublé
+Jak se jmenuje klasický vánoční balet od Čajkovského?~louskáček
+Jak se jmenuje vnučka Dědy Mráze?~sněhurka
+Které zvíře zahřívá jesličky v Betlémě?~osel|vůl|ovečka
+Jak se jmenovala matka Ježíše?~marie|panna marie
+Jak se jmenoval pěstoun (otec) Ježíše?~josef|svatý josef
+Který anděl zvěstoval Marii narození Ježíše?~gabriel|archanděl gabriel
+Který král chtěl podle Bible najít novorozeného Ježíše?~herodes
+Doplň hit Jana Ledeckého: 'Sliby se maj plnit ...'~o vánocích
+Kdo zpívá vánoční píseň 'Vánoční' s Richardem Krajčem (Kryštof)?~karel gott|gott
+Která česká zpěvačka nazpívala album 'Bílé Vánoce'?~lucie bílá|bílá
+Doplň anglickou koledu: 'We Wish You a Merry ...'~christmas
+Doplň píseň: 'Štěstí, zdraví, pokoj svatý ...'~vinšujeme vám
+Jaký hudební nástroj doprovází pastýře v koledě 'Pásli ovce valaši'?~dudy|fujara|píšťalka
+Jak se jmenuje slavná píseň Johna Lennona 'Happy Xmas (...)'?~war is over
+Jak se jmenuje skupina, která nazpívala 'Merry Xmas Everybody'?~slade
+Jaká píseň od Binga Crosbyho je nejprodávanějším singlem historie ('White ...')?~christmas|white christmas
+Který zpěvák nazpíval 'Feliz Navidad'?~jose feliciano|feliciano
+Co znamená španělsky 'Feliz Navidad'?~veselé vánoce|šťastné vánoce
+Co znamená německy 'Frohe Weihnachten'?~veselé vánoce
+Co znamená francouzsky 'Joyeux Noël'?~veselé vánoce
+Jak se jmenuje finský Santa Claus?~joulupukki
+Jak se říká Santa Clausovi ve Velké Británii?~father christmas
+Kdo nosí dárky dětem v Nizozemsku 5. prosince?~sinterklaas
+Jaké barvy má tradičně oblek Santa Clause?~červená a bílá|červená
+Jak se jmenuje slavná reklama s červeným vánočním kamionem?~coca cola|cocacola
+Co má Santa Claus přes rameno plné dárků?~pytel
+Čím jezdí Santa Claus po obloze?~sáně|saně
+Jaký zvuk dělá Santa Claus, když se směje?~ho ho ho|hohoho
+Kolik cípů má každá skutečná sněhová vločka?~6|šest
+Jak se nazývá den kolem 21. prosince, kdy je nejkratší den?~zimní slunovrat|slunovrat
+Jaká je v Česku minimální hloubka dezénu zimních pneu u osobáku (v mm)?~4|4 mm|čtyři
+Jak se nazývá poslední den v roce (31. prosince)?~silvestr
+Z jaké země pochází tradice zdobení vánočního stromečku?~německo
+Který jehličnan se nejčastěji kupuje jako stromeček a nepíchá tolik?~jedle|kavkazská jedle
+Jak se říká neviditelnému ledu na silnici v zimě?~černý led|náledí
+Která barva je nejvíc spojena se Santa Clausem?~červená
+Co se nejčastěji používá k posypu zasněžených dálnic?~sůl|posypová sůl
+Jaká je teplota bodu mrazu vody ve stupních Celsia?~0|nula
+Jak se jmenuje známý vánoční květ s červenými listy?~vánoční hvězda|poinsettie
+Jak se jmenuje největší hora České republiky?~sněžka
+Které pohoří je nejvyšší v Evropě (pokud nepočítáme Kavkaz)?~alpy
+Jak se nazývá sesuv velké masy sněhu ze svahu?~lavina
+Jak se jmenuje obydlí ze sněhových kvádrů, které staví Inuité?~iglú
+Který pták neumí létat, ale skvěle plave v ledové vodě?~tučňák
+Na kterém pólu žijí lední medvědi?~severní|severní pól|arktida
+Na kterém pólu žijí tučňáci?~jižní|jižní pól|antarktida
+Jak se říká zimnímu spánku medvědů nebo ježků?~hibernace
+Jak se jmenuje barevný světelný úkaz na zimní obloze na severu?~polární záře|aurora
+Jak se říká zmrzlé vodě visící ze střechy jako špička?~rampouch
+Jak se říká silnému zimnímu větru se sněhem?~vánice|sněhová bouře|blizzard
+Jaký zimní ptáček má typickou červenou hruď?~hýl|hýl obecný|červenka
+Která jehličnatá dřevina na zimu opadává?~modřín
+Jak se jmenuje nejchladnější kontinent na Zemi?~antarktida
+Jaký měsíc je v Česku statisticky nejchladnější?~leden
+Jak se říká bílé vrstvě ledu, která se ráno udělá na autě a trávě?~jinovatka|námraza|mráz
+Jaká je teplota varu vody, když si v zimě vaříš čaj (ve °C)?~100|sto
+Které zvíře táhne psí spřežení na severu?~husky|malamut|pes
+Jak se jmenuje bílý medvěd žijící v Arktidě?~lední medvěd
+Co se stane s vodou, když zmrzne – zvětší nebo zmenší objem?~zvětší
+Jak se jmenuje věda, která zkoumá počasí?~meteorologie
+Jakou barvu má ve skutečnosti kůže pod bílou srstí ledního medvěda?~černá
+Jak se říká bílému zajíci, který v zimě mění barvu srsti?~zajíc bělák|bělák
+Který živočich si na zimu schovává oříšky do dutin stromů?~veverka
+Jak se nazývá nejsevernější bod Země?~severní pól
+Jaké je chemické označení vody, ze které vzniká sníh?~h2o
+Jak se říká ledovému dešti, který okamžitě namrzá na silnici?~ledovka
+Jaký je nejvyšší vrchol Alp?~mont blanc
+Jak se jmenuje zimní období bez slunce za polárním kruhem?~polární noc
+Který strom má šišky, které rostou směrem nahoru?~jedle
+Který strom má dlouhé jehlice po dvou ve svazečku?~borovice
+Jak se jmenuje stroj, který upravuje lyžařské sjezdovky?~rolba
+Jak se jmenuje bílý krystalický prášek padající z mraků v zimě?~sníh
+Jaký předmět se používá na odhrnování sněhu z chodníku?~lopata|hrablo
+Co se dává na boty při chůzi po zledovatělých horách?~mačky|nesmeky
+Jak se říká hromadě navátého sněhu u silnice?~závěj
+Jaké roční období nastává po zimě?~jaro
+Jaké roční období předchází zimě?~podzim
+Který den v prosinci začíná astronomická zima?~21|21.|21.12|21. prosince
+V jakém státě se slaví Vánoce v létě na pláži?~austrálie|nový zéland
+Které město v Německu je proslulé jedním z nejstarších vánočních trhů (Christkindlesmarkt)?~norimberk
+V jaké zemi lidé na Vánoce tradičně jedí kuře z KFC?~japonsko
+Ve kterém městě stojí slavný vánoční strom před Rockefellerovým centrem?~new york
+Kde se v roce 1818 poprvé zpívala koleda Tichá noc (země)?~rakousko
+Která země daruje každý rok Londýnu vánoční strom na Trafalgar Square?~norsko
+Kdy se slaví pravoslavné Vánoce podle juliánského kalendáře?~7. ledna|7.1.|7
+Jak se jmenuje tradiční španělská vánoční loterie s obří výhrou?~el gordo
+Co dělají lidé ve Španělsku o půlnoci na Silvestra při každém úderu zvonu?~jí hrozny|hroznové víno|12 hroznů
+Kdy dostávají dárky děti ve Španělsku nejčastěji?~na tři krále|6. ledna
+Jak se jmenuje židovský svátek světel slavící se v prosinci?~chanuka
+Jak se jmenuje svícen používaný o svátku Chanuka?~menora|chanukija
+V které zemi se o Vánocích schovávají košťata kvůli čarodějnicím?~norsko
+V které zemi se na vánoční stromeček věší ozdoba okurky (Weihnachtsgurke)?~německo|usa
+Ve kterém městě stojí slavný velký vánoční strom na Staroměstském náměstí?~praha
+Jaká barva je typická pro skotský vánoční kostkovaný vzor (tartan)?~červená|zelená
+Ve které zemi vznikly v 19. století první vánoční pohlednice?~anglie|velká británie|británie
+Během které války proběhlo slavné vánoční příměří v roce 1914?~první světová|1. světová
+Jaký sport si zahráli vojáci při vánočním příměří v roce 1914?~fotbal
+Jak se jmenuje slavné město ve Francii zvané 'hlavní město Vánoc'?~štrasburk|strasbourg
+V jakém století se v Česku rozšířily vánoční stromečky?~19|19. století
+V jakém českém městě byl v roce 1924 postaven první veřejný vánoční strom republiky?~brno
+Jak se jmenuje spisovatel, který stál za prvním vánočním stromem v Brně?~rudolf těsnohlídek|těsnohlídek
+Jak se jmenuje slavný vánoční trh ve Vídni před radnicí?~christkindlmarkt|rathausplatz
+Které polské město má slavné vánoční trhy na Hlavním náměstí (Rynek Główny)?~krakov
+Jak se jmenuje tradiční švédská vánoční koza ze slámy?~gävle|vánoční koza|julbocken
+Kdy se ve Švédsku slaví svátek svaté Lucie?~13. prosince|13.12.
+Jaký svátek se slaví v USA a Británii 26. prosince?~boxing day
+Co si lidé v Británii tradičně tahají u štědrovečerního stolu (praskací trubička)?~cracker|christmas cracker
+Co bývá uvnitř britského Christmas cracker kromě vtipu?~papírová koruna|koruna|dáreček
+Jak se říká polskému Štědrému večeru?~wigilia
+Kolik chodů má tradiční polská štědrovečerní večeře?~12|dvanáct
+Co si Poláci lámou před večeří na Štědrý večer?~oplatka|oplatek
+Jak se jmenuje tradiční slovenská vánoční polévka z kysaného zelí?~kapustnica
+Která země má vánoční trpaslíky jménem Nisse?~dánsko|norsko
+Jak se jmenuje vánoční postava v Islandu (13 bratrů)?~yule lads|jólasveinar
+Která americká firma pomohla ve 30. letech zpopularizovat dnešní podobu Santa Clause?~coca cola|cocacola
+Který anglický spisovatel napsal novelu Vánoční koleda?~charles dickens|dickens
+Který dánský pohádkář napsal pohádku Děvčátko se sirkami?~hans christian andersen|andersen
+Jak se jmenuje hlavní město Laponska ve Finsku?~rovaniemi
+Jak se jmenuje slavný vánoční trh v Drážďanech?~striezelmarkt
+Co znamená zkratka 'Xmas'?~vánoce|christmas
+Které písmeno řecké abecedy představuje 'X' ve slově Xmas?~chí|chi
+Kdy začíná církevní rok?~první adventní neděli|1. adventní neděle|adventem
+Jak se jmenuje starý římský zimní svátek, ze kterého vychází část vánočních zvyků?~saturnálie
+Ve které zemi je tradicí půst na Štědrý den až do první hvězdy?~polsko|česko|slovensko
+Jak se jmenuje slavná hvězda, která vedla Tři krále?~betlémská hvězda
+V jakém roce se narodil Ježíš podle našeho letopočtu (přibližně)?~0|1
+Kolik dní je mezi Štědrým dnem a Silvestrem?~7|sedm
+Jak se jmenuje první den nového roku (1. ledna)?~nový rok
+Ve kterém roce vyšla hra Euro Truck Simulator 2?~2012
+Jak se jmenuje český výrobce hry Euro Truck Simulator 2?~scs software|scs
+Jak se nazývá každoroční vánoční event od SCS Software na World of Trucks?~christmas winterland|winterland|christmas event
+Jak se jmenuje náš firemní tučňák, který v tomto eventu vede vánoční obchod?~pingi
+Která dvě města v ETS2 tvoří nejslavnější a nejucpanější silnici na TruckersMP?~calais duisburg|duisburg calais
+Která švédská značka kamionů má ve znaku gryfa?~scania
+Která švédská značka kamionů má ve znaku šipku v kruhu?~volvo
+Která německá značka kamionů má ve znaku třícípou hvězdu?~mercedes|mercedes benz
+Která německá značka kamionů má ve znaku lva?~man
+Která nizozemská značka kamionů se skládá ze tří písmen?~daf
+Která italská značka kamionů vyrábí model S-Way a Stralis?~iveco
+Která francouzská značka kamionů má ve znaku kosočtverec?~renault
+Jak se jmenuje nejznámější česká značka nákladních aut z Kopřivnice?~tatra
+Jaká je maximální povolená rychlost kamionu na českých dálnicích (v km/h)?~80
+Jaká je maximální povolená rychlost na serveru Simulation 1 v TruckersMP (v km/h)?~110
+Jak se jmenuje zařízení v kamionu, které zaznamenává dobu jízdy a odpočinku?~tachograf
+Jak se říká brzdě na převodovce kamionu, která šetří běžné brzdy z kopce?~retardér|motorová brzda
+Jak se jmenuje kapalina na snižování emisí u dieselových kamionů?~adblue
+Co musí řidič nasadit na kola kamionu při extrémním sněhu v horách?~sněhové řetězy|řetězy
+Jaký je v ETS2 nejznámější model kamionu značky Mercedes-Benz?~actros
+Jaký je nejsilnější sériový model Volvo v ETS2 (řada)?~fh|fh16
+Jak se jmenuje nová řada kamionů DAF oceněná jako Truck of the Year?~xg|xg+|xf
+Jak se jmenuje multiplayerová modifikace pro ETS2 a ATS?~truckersmp|tmp
+Jak se jmenuje americký bratr hry Euro Truck Simulator 2?~american truck simulator|ats
+Které DLC pro ETS2 přidává Česko, Polsko a Slovensko?~going east
+Které DLC pro ETS2 přidává Dánsko, Norsko a Švédsko?~scandinavia|skandinávie
+Které DLC pro ETS2 přidává Španělsko a Portugalsko?~iberia
+Které DLC pro ETS2 přidává Řecko?~greece|řecko
+Které DLC pro ETS2 přidává Chorvatsko, Srbsko a Bosnu?~west balkans|západní balkán
+Které DLC pro ETS2 přidává Itálii?~italia|itálie
+Které DLC pro ETS2 přidává Francii?~vive la france|francie
+Jak se jmenuje aplikace na logování zakázek z ETS2 kromě TruckyApp?~trucksbook
+Kolik kilometrů má zhruba celá trasa z Prahy do Brna po D1?~200|205|210
+Jaké označení má hlavní česká dálnice spojující Prahu a Brno?~d1
+Který horský průsmyk v Alpách spojuje Rakousko a Itálii?~brenner|brennerský průsmyk
+Který slavný podmořský tunel spojuje Francii a Velkou Británii?~eurotunel|kanál la manche
+Na které straně silnice se jezdí ve Velké Británii?~vlevo|levé|nalevo
+Jakou barvu mají v Česku dálniční značky?~zelená
+Jakou barvu mají dálniční značky v Německu?~modrá
+Jak se říká dlouhému kamionu se dvěma návěsy (např. ve Skandinávii)?~hct|double|silniční vlak
+Jak se jmenuje část tahače, kde řidič spí?~kabina|spací kabina|lůžko
+Jaké světlo na střeše kamionu bliká oranžově při nadrozměrném nákladu?~maják
+Jaká je nejčastější barva pistole na naftu na čerpací stanici?~černá
+Co znamená zkratka VTC ve světě ETS2?~virtual trucking company|virtuální firma
+Jak se jmenuje systém proti zablokování kol při brzdění na ledu?~abs
+Jaká je v Česku maximální délka klasického kamionu s návěsem (v metrech)?~16.5|16,5
+Kolik hodin může řidič kamionu v EU běžně řídit bez přestávky?~4.5|4,5
+Jak dlouhou přestávku musí mít řidič kamionu po 4,5 hodinách jízdy (v minutách)?~45
+Který známý německý výrobce návěsů má ve znaku slona?~schmitz|schmitz cargobull
+Který výrobce návěsů používá v ETS2 logo s korunkou?~krone
+Jak se jmenuje český výrobce návěsů a nástaveb ze Senice na Hané?~panav|schwarzmüller
+Jaká barva je hlavní firemní barva našeho eventu (#FF2C57)?~růžová|červená|karmínová
+Jak se jmenuje slavný alpský tunel ve Švýcarsku dlouhý téměř 17 km?~gotthard|gotthardský tunel
+Které město v Polsku je známé obřím přístavem u Baltského moře?~gdaňsk|štětín|gdyně
+Které město v Nizozemsku má největší námořní přístav v Evropě?~rotterdam
+Který zimní sport se hraje na ledě s pukem a hokejkou?~hokej|lední hokej
+Který zimní sport spojuje běh na lyžích a střelbu z malorážky?~biatlon
+Jak se jmenuje olympijský sport na ledě s kameny a košťaty?~curling
+Jaké prkno se používá na sjíždění sjezdovky bokem?~snowboard
+Jak se jmenuje česká olympijská vítězka na snowboardu i lyžích?~ester ledecká|ledecká
+Jak se jmenuje slavná česká rychlobruslařka?~martina sáblíková|sáblíková
+V jakém sportu soutěží skokani na můstku v Harrachově?~skoky na lyžích
+Jak se jmenuje známý 50km závod na běžkách v Jizerských horách?~jizerská 50|jizerská padesátka
+Jak se jmenuje tradiční český zimní nápoj z horkého mléka a kakaa?~kakao|horká čokoláda
+Co se tradičně jí v Česku na Nový rok 1. ledna pro peníze?~čočka
+Jaká drůbež se podle pověry nemá jíst na Nový rok, aby neuletělo štěstí?~kuře|drůbež|kachna|husa
+Co se o půlnoci na Silvestra odpaluje na oblohu?~ohňostroj|rachejtle|pyrotechnika
+Kolik dní má přestupný rok?~366
+Kolik dní má běžný rok?~365
+Kolik dní má měsíc prosinec?~31
+Jak se jmenuje pohádková bytost ze sněhu s mrkví místo nosu?~sněhulák
+Z kolika koulí se nejčastěji staví sněhulák?~3|tři
+Co má sněhulák nejčastěji na hlavě místo čepice?~hrnec|kyblík|klobouk
+Jaký teplý kus oblečení se nosí v zimě kolem krku?~šála
+Jak se říká rukavicím, kde jsou všechny prsty pohromadě kromě palce?~palčáky
+Jak se jmenuje zimní čepice s kuličkou nahoře?~kulich
+Jaký dřevěný dopravní prostředek používají děti na kopci ve sněhu?~sáňky|sáně|boby
+Jak se jmenuje nejznámější český večerníček o dvou medvědech od Kolína?~pojďte pane budeme si hrát
+Jak se jmenuje město v Česku proslulé výrobou tradičních perníků?~pardubice
+Jak se jmenuje známý vánoční závod otužilců ve Vltavě v Praze?~memoriál alfreda nikodéma|otužilci
+Které znamení zvěrokruhu začíná 22. prosince?~kozoroh
+Které znamení zvěrokruhu končí 21. prosince?~střelec
+Jak se jmenuje nejdelší noc v roce?~zimní slunovrat
+Jaký dárek dostane zlobivé dítě od čerta místo sladkostí?~uhlí|brambory
+Co si lidé přejí přesně o půlnoci 1. ledna?~šťastný nový rok|pf
+`;
+
+const CHRISTMAS_QUESTIONS = RAW_CHRISTMAS_QUESTIONS
+  .trim()
+  .split('\n')
+  .map(line => {
+    const [q, ans] = line.split('~');
+    return { q, a: ans.split('|') };
+  });
 
 const ANAGRAM_CITIES = [
   { name: "Praha", answers: ["praha", "prague"] }, { name: "Brno", answers: ["brno"] }, { name: "Ostrava", answers: ["ostrava"] }, { name: "Bratislava", answers: ["bratislava"] }, { name: "Berlín", answers: ["berlin", "berlín"] },
@@ -675,7 +954,7 @@ function extractJobDataFromEmbed(embed) {
 }
 
 // ─────────────────────────────────────────────
-// ŽETONY, INVENTÁŘ, STREAKY A ACHIEVEMENTY (tokens.json)
+// ŽETONY, UHLÍ, INVENTÁŘ, STREAKY A ACHIEVEMENTY (tokens.json)
 // ─────────────────────────────────────────────
 function loadTokens() {
   try {
@@ -698,6 +977,7 @@ function saveTokens(tokensObj) {
 let tokens = loadTokens();
 
 function ensureUserFields(entry) {
+  if (entry.coal == null) entry.coal = 0;
   if (!entry.stats) entry.stats = { totalJobs: 0, totalKm: 0, routes: {} };
   if (entry.stats.quizCorrect == null) entry.stats.quizCorrect = 0;
   if (entry.stats.convoyCount == null) entry.stats.convoyCount = 0;
@@ -707,11 +987,15 @@ function ensureUserFields(entry) {
   if (entry.stats.lastRouteDay == null) entry.stats.lastRouteDay = 0;
 
   if (!entry.boosts) {
-    entry.boosts = { winterTiresUntil: 0, lateSleigh: 0, clover: 0, talisman: 0 };
+    entry.boosts = { winterTiresUntil: 0, lateSleigh: 0, clover: 0, talisman: 0, lastHhTipStart: 0 };
   }
+  if (entry.boosts.lastHhTipStart == null) entry.boosts.lastHhTipStart = 0;
+
   if (!entry.achievements) {
-    entry.achievements = { adventHaul: false, winterOwl: false, pingiHead: false, xmasCrew: false };
+    entry.achievements = { adventHaul: false, winterOwl: false, pingiHead: false, xmasCrew: false, devilsBrotherInLaw: false };
   }
+  if (entry.achievements.devilsBrotherInLaw == null) entry.achievements.devilsBrotherInLaw = false;
+
   if (!entry.streakMilestones) {
     entry.streakMilestones = { s3: false, s7: false, s14: false, s24: false };
   }
@@ -721,7 +1005,7 @@ function ensureTbEntry(tbName) {
   const existingKey = findExistingTbKey(tbName);
   const key = existingKey || tbName;
   if (!tokens[key]) {
-    tokens[key] = { tbName: key, discordId: null, silver: 0, gold: 0 };
+    tokens[key] = { tbName: key, discordId: null, silver: 0, gold: 0, coal: 0 };
   }
   ensureUserFields(tokens[key]);
   return tokens[key];
@@ -751,8 +1035,15 @@ function addTokens(tbName, silver, gold) {
   saveTokens(tokens);
 }
 
+function addCoal(tbName, amount = 1) {
+  if (!tbName) return;
+  const entry = ensureTbEntry(tbName);
+  entry.coal = Math.max(0, (entry.coal || 0) + amount);
+  saveTokens(tokens);
+}
+
 function getTokensForDiscordUser(discordId) {
-  let totalSilver = 0, totalGold = 0, totalJobs = 0, totalKm = 0;
+  let totalSilver = 0, totalGold = 0, totalCoal = 0, totalJobs = 0, totalKm = 0;
   const details = [];
 
   for (const [tbName, data] of Object.entries(tokens)) {
@@ -760,12 +1051,13 @@ function getTokensForDiscordUser(discordId) {
       ensureUserFields(data);
       totalSilver += data.silver;
       totalGold += data.gold;
+      totalCoal += data.coal || 0;
       totalJobs += data.stats.totalJobs || 0;
       totalKm += data.stats.totalKm || 0;
-      details.push({ tbName, silver: data.silver, gold: data.gold, boosts: data.boosts, stats: data.stats, achievements: data.achievements });
+      details.push({ tbName, silver: data.silver, gold: data.gold, coal: data.coal || 0, boosts: data.boosts, stats: data.stats, achievements: data.achievements });
     }
   }
-  return { totalSilver, totalGold, details, totalJobs, totalKm };
+  return { totalSilver, totalGold, totalCoal, details, totalJobs, totalKm };
 }
 
 function getFavoriteRouteForDiscordUser(discordId) {
@@ -973,15 +1265,23 @@ async function checkAndGrantAchievementsAndStreaks(tbName, routeDay, jobTs, isLi
     await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.xmasCrew, 'Vánoční Parta');
     await sendEventLog(`🚚 **Achievement odemčen – Vánoční Parta!** ${uTag} odjel 10 společných konvojových zakázek a získává roli **Vánoční Parta** + **+1 ${G()}**!`);
   }
+
+  if (!entry.achievements.devilsBrotherInLaw && (entry.coal || 0) >= 10) {
+    entry.achievements.devilsBrotherInLaw = true;
+    addTokens(entry.tbName, 0, 1);
+    await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.devilsBrotherInLaw, 'Čertův švagr');
+    await sendEventLog(`🪨 **Achievement odemčen – Čertův švagr!** ${uTag} nasbíral už **10 kusů uhlí** od čerta a získává roli **Čertův švagr** + **+1 ${G()}**!`);
+  }
 }
 
 async function syncEarnedRolesForUser(tbName) {
   const entry = ensureTbEntry(tbName);
   if (!entry.discordId) return;
-  if (entry.achievements.adventHaul) await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.adventHaul, 'Advent Haul');
-  if (entry.achievements.winterOwl)  await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.winterOwl, 'Zimní Sova');
-  if (entry.achievements.pingiHead)  await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.pingiHead, 'Pingiho Hlava');
-  if (entry.achievements.xmasCrew)   await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.xmasCrew, 'Vánoční Parta');
+  if (entry.achievements.adventHaul)         await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.adventHaul, 'Advent Haul');
+  if (entry.achievements.winterOwl)          await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.winterOwl, 'Zimní Sova');
+  if (entry.achievements.pingiHead)          await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.pingiHead, 'Pingiho Hlava');
+  if (entry.achievements.xmasCrew)           await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.xmasCrew, 'Vánoční Parta');
+  if (entry.achievements.devilsBrotherInLaw) await grantAchievementRole(entry.discordId, ACHIEVEMENT_ROLES.devilsBrotherInLaw, 'Čertův švagr');
 }
 
 // ─────────────────────────────────────────────
@@ -1178,7 +1478,7 @@ async function rollRoadEvent(tbName, nowMs) {
 }
 
 // ─────────────────────────────────────────────
-// DISCORD BOT – setup, Happy Hour & Zálohy
+// DISCORD BOT – setup, Happy Hour & Zálohy (každých 10 min)
 // ─────────────────────────────────────────────
 const client = new Client({
   intents: [
@@ -1196,7 +1496,7 @@ if (config.lastPublishedDay == null) config.lastPublishedDay = 0;
 if (config.liveLeaderboardMessageId === undefined) config.liveLeaderboardMessageId = null;
 if (config.shopMessageId === undefined) config.shopMessageId = null;
 if (config.eventFinishedAnnounced === undefined) config.eventFinishedAnnounced = false;
-if (config.lastBackupDate === undefined) config.lastBackupDate = null;
+if (config.lastBackupAt === undefined) config.lastBackupAt = 0;
 if (!config.wheelWon) config.wheelWon = { map_dlc: 0, tuning_dlc: 0, paint_dlc: 0 };
 
 function ensureHappyHourSchedule() {
@@ -1253,35 +1553,31 @@ async function checkHappyHourAnnouncements() {
   if (changed) saveConfig(config);
 }
 
-async function runDailyBackupIfDue() {
+async function runPeriodicBackupIfDue() {
   if (!BACKUP_CHANNEL_ID) return;
   const now = Date.now();
-  const h = getCetHour(now);
-  const m = getCetMinute(now);
-  const todayKey = getCetDateKey(now);
+  if (now - (config.lastBackupAt || 0) < BACKUP_INTERVAL_MS) return;
 
-  if ((h > 18 || (h === 18 && m >= 5)) && config.lastBackupDate !== todayKey) {
-    try {
-      const ch = await client.channels.fetch(BACKUP_CHANNEL_ID);
-      if (!ch || !ch.isTextBased()) return;
+  try {
+    const ch = await client.channels.fetch(BACKUP_CHANNEL_ID);
+    if (!ch || !ch.isTextBased()) return;
 
-      const files = [];
-      if (fs.existsSync(TOKENS_PATH)) files.push(new AttachmentBuilder(TOKENS_PATH, { name: `tokens-${todayKey}.json` }));
-      if (fs.existsSync(CONFIG_PATH)) files.push(new AttachmentBuilder(CONFIG_PATH, { name: `calendar-${todayKey}.json` }));
-      if (fs.existsSync(PROCESSED_PATH)) files.push(new AttachmentBuilder(PROCESSED_PATH, { name: `processed-${todayKey}.json` }));
+    const stamp = formatBackupStamp(now);
+    const files = [];
+    if (fs.existsSync(TOKENS_PATH)) files.push(new AttachmentBuilder(TOKENS_PATH, { name: `tokens-${stamp}.json` }));
+    if (fs.existsSync(CONFIG_PATH)) files.push(new AttachmentBuilder(CONFIG_PATH, { name: `calendar-${stamp}.json` }));
+    if (fs.existsSync(PROCESSED_PATH)) files.push(new AttachmentBuilder(PROCESSED_PATH, { name: `processed-${stamp}.json` }));
 
-      if (files.length > 0) {
-        await ch.send({
-          content: `💾 **Automatická denní záloha (${todayKey} 18:05 CET)**\nŘidičů v databázi: **${Object.keys(tokens).length}**`,
-          files
-        });
-      }
-      config.lastBackupDate = todayKey;
-      saveConfig(config);
-      console.log(`💾 Denní záloha odeslána (${todayKey}).`);
-    } catch (err) {
-      console.warn('Chyba při denní záloze:', err.message);
+    if (files.length > 0) {
+      await ch.send({
+        content: `💾 **Automatická záloha (${stamp.replace('_', ' ')} CET)** • Řidičů: **${Object.keys(tokens).length}**`,
+        files
+      });
     }
+    config.lastBackupAt = now;
+    saveConfig(config);
+  } catch (err) {
+    console.warn('Chyba při 10min záloze:', err.message);
   }
 }
 
@@ -1307,7 +1603,7 @@ async function sendAdminLog(content) {
 }
 
 // ─────────────────────────────────────────────
-// PINGIHO OBCHOD – trvalý embed s rozbalovací nabídkou
+// PINGIHO OBCHOD – trvalý embed s rozbalovací nabídkou & bannerem
 // ─────────────────────────────────────────────
 function buildPingiShopPayload() {
   const itemLines = Object.values(SHOP_ITEMS)
@@ -1328,6 +1624,8 @@ function buildPingiShopPayload() {
       icon_url: CHRISTMAS_LOGO_URL
     }
   };
+
+  if (PINGI_SHOP_BANNER_URL) embed.image = { url: PINGI_SHOP_BANNER_URL };
 
   const selectMenu = new StringSelectMenuBuilder()
     .setCustomId('pingi_shop_select')
@@ -1559,7 +1857,7 @@ async function runReindeerRace(raceId) {
 
     const candidates = [];
     for (const r of REINDEER_RACERS) {
-      const step = 1 + Math.floor(Math.random() * 3); // 1 až 3 kroky
+      const step = 1 + Math.floor(Math.random() * 3);
       positions[r.id] += step;
       if (positions[r.id] >= TRACK_LENGTH) {
         candidates.push({ racer: r, score: positions[r.id] });
@@ -1583,7 +1881,6 @@ async function runReindeerRace(raceId) {
     }).catch(() => {});
   }
 
-  // Vyhodnocení sázek
   const winningBettors = [];
   for (const [uid, b] of race.bets.entries()) {
     if (b.reindeerId === winner.id) winningBettors.push({ uid, tbName: b.tbName });
@@ -1591,7 +1888,6 @@ async function runReindeerRace(raceId) {
 
   let resultText = '';
   if (winningBettors.length > 0) {
-    // Pokud si vsadil jen 1 člověk sám na sebe a vyhrál, Pingi mu dá dvojnásobek (20)
     const prizePerWinner = (race.bets.size === 1 && winningBettors.length === 1)
       ? REINDEER_BET_COST * 2
       : Math.max(REINDEER_BET_COST + 5, Math.ceil(totalPot / winningBettors.length));
@@ -1794,7 +2090,7 @@ async function launchPingiQuiz(overrideChannelId = null, isManual = false) {
 // ─────────────────────────────────────────────
 const commands = [
   new SlashCommandBuilder().setName("setup").setDescription("Nastaví kanál pro adventní kalendář 2026."),
-  new SlashCommandBuilder().setName("zetony").setDescription("Ukáže tvůj stav žetonů, sérii, achievementy a boosty."),
+  new SlashCommandBuilder().setName("zetony").setDescription("Ukáže tvůj stav žetonů, uhlí, sérii, achievementy a boosty."),
   new SlashCommandBuilder()
     .setName("smenarna")
     .setDescription("Smění stříbrné žetony na zlaté (kurz 5 stříbrných = 1 zlatý, jednosměrná).")
@@ -1812,13 +2108,14 @@ const commands = [
     .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–24)").setRequired(true).setMinValue(1).setMaxValue(24)),
   new SlashCommandBuilder()
     .setName("leaderboard")
-    .setDescription("Zobrazí žebříček řidičů – zlaté žetony, kilometry nebo zakázky.")
+    .setDescription("Zobrazí žebříček řidičů – zlaté žetony, kilometry, zakázky nebo uhlí od čerta.")
     .addIntegerOption(o => o.setName("strana").setDescription("Číslo strany").setRequired(false).setMinValue(1))
     .addStringOption(o =>
       o.setName("typ").setDescription("Typ žebříčku").addChoices(
         { name: "Zlaté žetony", value: "tokens" },
         { name: "Kilometry", value: "km" },
-        { name: "Počet zakázek", value: "jobs" }
+        { name: "Počet zakázek", value: "jobs" },
+        { name: "Uhlí od čerta", value: "coal" }
       ).setRequired(false)
     ),
   new SlashCommandBuilder()
@@ -1876,10 +2173,11 @@ const commands = [
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
     .setName("addpoints")
-    .setDescription("ADMIN: ručně přidá zlaté nebo stříbrné žetony uživateli.")
+    .setDescription("ADMIN: ručně přidá zlaté, stříbrné žetony nebo uhlí uživateli.")
     .addUserOption(o => o.setName("uzivatel").setDescription("Discord uživatel").setRequired(true))
     .addIntegerOption(o => o.setName("zlate").setDescription("Počet zlatých žetonů").setRequired(false))
     .addIntegerOption(o => o.setName("stribrne").setDescription("Počet stříbrných žetonů").setRequired(false))
+    .addIntegerOption(o => o.setName("uhli").setDescription("Počet kusů uhlí od čerta").setRequired(false))
     .addStringOption(o => o.setName("tb_nick").setDescription("Volitelné: konkrétní nick").setRequired(false))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
 ].map(c => c.toJSON());
@@ -1992,10 +2290,10 @@ async function runHistoryAnalysis(isFullReset = false) {
 }
 
 function buildUserStatusEmbed(discordId) {
-  const { totalSilver, totalGold, details, totalJobs, totalKm } = getTokensForDiscordUser(discordId);
+  const { totalSilver, totalGold, totalCoal, details, totalJobs, totalKm } = getTokensForDiscordUser(discordId);
   if (details.length === 0) return null;
 
-  const lines = details.map(d => `• **${d.tbName}** — ${G()} ${d.gold} | ${S()} ${d.silver}`);
+  const lines = details.map(d => `• **${d.tbName}** — ${G()} ${d.gold} | ${S()} ${d.silver} | 🪨 ${d.coal}`);
   const { routeKey, jobs } = getFavoriteRouteForDiscordUser(discordId);
 
   const primary = details[0];
@@ -2014,7 +2312,8 @@ function buildUserStatusEmbed(discordId) {
     `${ach.adventHaul ? '✅' : '⬜'} **Advent Haul** (${primary.stats.uniqueDays.length}/5 různých dnů)`,
     `${ach.winterOwl ? '✅' : '⬜'} **🦉 Zimní Sova** (zakázka 23:00–05:00)`,
     `${ach.pingiHead ? '✅' : '⬜'} **🧠 Pingiho Hlava** (${primary.stats.quizCorrect}/10 kvízů)`,
-    `${ach.xmasCrew ? '✅' : '⬜'} **🚚 Vánoční Parta** (${primary.stats.convoyCount}/10 konvojů)`
+    `${ach.xmasCrew ? '✅' : '⬜'} **🚚 Vánoční Parta** (${primary.stats.convoyCount}/10 konvojů)`,
+    `${ach.devilsBrotherInLaw ? '✅' : '⬜'} **🪨 Čertův švagr** (${totalCoal}/10 uhlí)`
   ];
 
   let statsText =
@@ -2027,7 +2326,8 @@ function buildUserStatusEmbed(discordId) {
     title: "💰 Stav žetonů, série & achievementy (2026)",
     description:
       `${G()} Zlaté (do finální točky & žebříčku): **${totalGold}**\n` +
-      `${S()} Stříbrné (na obchod, směnárnu & hry): **${totalSilver}**\n\n` +
+      `${S()} Stříbrné (na obchod, směnárnu & hry): **${totalSilver}**\n` +
+      `🪨 Uhlí od čerta: **${totalCoal} ks**\n\n` +
       statsText +
       `\n🏅 **Achievementy:**\n${achLines.join('\n')}` +
       `\n\n🎒 **Aktivní boosty & inventář:**\n` +
@@ -2040,7 +2340,7 @@ function buildUserStatusEmbed(discordId) {
 }
 
 // ─────────────────────────────────────────────
-// INTERAKCE: Rozbalovací obchod + Tlačítka + Slash commandy
+// INTERAKCE: Rozbalovací obchod (bez stackování) + Tlačítka + Slash commandy
 // ─────────────────────────────────────────────
 client.on("interactionCreate", async interaction => {
   // 1) ROZBALOVACÍ MENU – PINGIHO OBCHOD
@@ -2064,8 +2364,37 @@ client.on("interactionCreate", async interaction => {
       return interaction.reply({ content: "🐧 **Pingi:** Nejdřív si propoj svůj účet přes `/link`, ať vím, komu to mám připsat!", ephemeral: true });
     }
 
+    const now = Date.now();
+
+    // ZÁKAZ STACKOVÁNÍ AKTIVNÍCH POLOŽEK
+    if (selected === 'zimni_pneu' && primary.entry.boosts.winterTiresUntil > now) {
+      const expUnix = Math.floor(primary.entry.boosts.winterTiresUntil / 1000);
+      return interaction.reply({
+        content: `🐧 **Pingi:** **❄️ Zimní pneumatiky** už máš nazuté! Vyprší ti <t:${expUnix}:R> — nové si můžeš koupit až potom.`,
+        ephemeral: true
+      });
+    }
+    if (selected === 'sane' && primary.entry.boosts.lateSleigh > 0) {
+      return interaction.reply({
+        content: `🐧 **Pingi:** **⏰ Sáně na poslední chvíli** už máš připravené v kabině! Další si můžeš koupit až po jejich využití.`,
+        ephemeral: true
+      });
+    }
+    if (selected === 'ctyrlistek' && primary.entry.boosts.clover > 0) {
+      return interaction.reply({
+        content: `🐧 **Pingi:** **🍀 Čtyřlístek štěstí** už máš u sebe pro příští \`/kolo\`! Další můžeš koupit až po zatočení.`,
+        ephemeral: true
+      });
+    }
+    if (selected === 'talisman' && primary.entry.boosts.talisman > 0) {
+      return interaction.reply({
+        content: `🐧 **Pingi:** **🛡️ Ochranný Talisman** už tě chrání! Další si můžeš koupit až ve chvíli, kdy se ti tenhle rozbije při útoku Grinche nebo Trolla.`,
+        ephemeral: true
+      });
+    }
+
     if (selected === 'hh_tip') {
-      const activeHH = getActiveHappyHour();
+      const activeHH = getActiveHappyHour(now);
       if (activeHH) {
         const endUnix = Math.floor(activeHH.end / 1000);
         return interaction.reply({
@@ -2073,10 +2402,17 @@ client.on("interactionCreate", async interaction => {
           ephemeral: true
         });
       }
-      const nextHH = getNextHappyHour();
+      const nextHH = getNextHappyHour(now);
       if (!nextHH) {
         return interaction.reply({
           content: `🐧 **Pingi:** Letos už žádná další Happy Hour v kalendáři nezbývá, nic jsem ti nestrhl!`,
+          ephemeral: true
+        });
+      }
+      if (primary.entry.boosts.lastHhTipStart === nextHH.start) {
+        const startUnix = Math.floor(nextHH.start / 1000);
+        return interaction.reply({
+          content: `🐧 **Pingi:** Tenhle tip už jsi ode mě slyšel (nic nestrhávám)! Nejbližší Happy Hour začne **<t:${startUnix}:F>** (<t:${startUnix}:R>).`,
           ephemeral: true
         });
       }
@@ -2087,6 +2423,8 @@ client.on("interactionCreate", async interaction => {
         });
       }
       addTokens(primary.tbName, -item.price, 0);
+      primary.entry.boosts.lastHhTipStart = nextHH.start;
+      saveTokens(tokens);
       const startUnix = Math.floor(nextHH.start / 1000);
       return interaction.reply({
         content:
@@ -2122,11 +2460,10 @@ client.on("interactionCreate", async interaction => {
     }
 
     addTokens(primary.tbName, -item.price, 0);
-    if (selected === 'zimni_pneu') {
-      primary.entry.boosts.winterTiresUntil = Math.max(primary.entry.boosts.winterTiresUntil, Date.now()) + 24 * 60 * 60 * 1000;
-    } else if (selected === 'sane') primary.entry.boosts.lateSleigh += 1;
-    else if (selected === 'ctyrlistek') primary.entry.boosts.clover += 1;
-    else if (selected === 'talisman') primary.entry.boosts.talisman += 1;
+    if (selected === 'zimni_pneu') primary.entry.boosts.winterTiresUntil = now + 24 * 60 * 60 * 1000;
+    else if (selected === 'sane') primary.entry.boosts.lateSleigh = 1;
+    else if (selected === 'ctyrlistek') primary.entry.boosts.clover = 1;
+    else if (selected === 'talisman') primary.entry.boosts.talisman = 1;
     saveTokens(tokens);
 
     return interaction.reply({
@@ -2137,7 +2474,6 @@ client.on("interactionCreate", async interaction => {
 
   // 2) TLAČÍTKA (Mapy tras + Hledání dárků + Dostihy sobů)
   if (interaction.isButton()) {
-    // a) Sázka na soba v dostizích
     if (interaction.customId.startsWith('reindeer_bet_')) {
       const parts = interaction.customId.split('_');
       const raceId = parts[2];
@@ -2177,7 +2513,6 @@ client.on("interactionCreate", async interaction => {
       return;
     }
 
-    // b) Zobrazení mapy denní trasy
     if (interaction.customId.startsWith('route_map_')) {
       const day = Number(interaction.customId.replace('route_map_', ''));
       const route = ROUTES.find(r => r.day === day);
@@ -2211,7 +2546,6 @@ client.on("interactionCreate", async interaction => {
       });
     }
 
-    // c) Hledání dárků (miny)
     if (interaction.customId.startsWith('gift_click_') || interaction.customId.startsWith('gift_cashout_')) {
       const parts = interaction.customId.split('_');
       const action = parts[1];
@@ -2416,6 +2750,7 @@ client.on("interactionCreate", async interaction => {
     const roll = Math.random() * 100;
     const adminPing = ADMIN_ROLE_ID ? `<@&${ADMIN_ROLE_ID}>` : "**@Admin**";
     let c = 0, resultText = "", resultColor = 0x444444, resultImage = "", isDlcWin = false, wonPrizeLabel = "";
+    let wonCoal = false;
 
     const awardPaintJob = () => {
       config.wheelWon.paint_dlc += 1;
@@ -2479,7 +2814,9 @@ client.on("interactionCreate", async interaction => {
       resultColor = 0xC0C0C0;
       resultImage = WHEEL_RESULT_IMAGES.silver_10;
     } else {
-      resultText = `🪨 **Uhlí od čerta!** Tentokrát to nevyšlo, zkus to příště.`;
+      addCoal(primary.tbName, 1);
+      wonCoal = true;
+      resultText = `🪨 **Uhlí od čerta!** Tentokrát to nevyšlo, zkus to příště. *(Ve sbírce máš už **${primary.entry.coal} ks** uhlí!)*`;
       resultColor = 0x444444;
       resultImage = WHEEL_RESULT_IMAGES.coal;
     }
@@ -2495,7 +2832,7 @@ client.on("interactionCreate", async interaction => {
       description:
         `${interaction.user} zatočil za **${SPIN_COST} ${S()}**:\n\n` +
         `${resultText}${ticketInstruction}${cloverMsg}\n\n` +
-        `Aktuální stav: ${G()} **${primary.entry.gold}** | ${S()} **${primary.entry.silver}**`,
+        `Aktuální stav: ${G()} **${primary.entry.gold}** | ${S()} **${primary.entry.silver}** | 🪨 **${primary.entry.coal}**`,
       thumbnail: { url: CHRISTMAS_LOGO_URL },
       footer: { text: 'LTR Vánoční kolo štěstí', icon_url: CHRISTMAS_LOGO_URL },
       color: resultColor
@@ -2511,6 +2848,10 @@ client.on("interactionCreate", async interaction => {
       content: isDlcWin ? `${adminPing} ${interaction.user}` : "",
       embeds: [resultEmbed]
     });
+
+    if (wonCoal) {
+      await checkAndGrantAchievementsAndStreaks(primary.tbName, null, null, true);
+    }
 
     if (isDlcWin) {
       const mapLeft = Math.max(0, WHEEL_LIMITS.map_dlc - config.wheelWon.map_dlc);
@@ -2577,6 +2918,10 @@ client.on("interactionCreate", async interaction => {
         const diff = ((b.stats?.totalJobs) || 0) - ((a.stats?.totalJobs) || 0);
         return diff !== 0 ? diff : b.gold - a.gold;
       }
+      if (type === "coal") {
+        const diff = (b.coal || 0) - (a.coal || 0);
+        return diff !== 0 ? diff : b.gold - a.gold;
+      }
       if (b.gold !== a.gold) return b.gold - a.gold;
       return ((b.stats?.totalKm) || 0) - ((a.stats?.totalKm) || 0);
     });
@@ -2590,12 +2935,14 @@ client.on("interactionCreate", async interaction => {
       const label = data.discordId ? `<@${data.discordId}>` : tbName;
       if (type === "km") return `**${startIndex + i + 1}.** ${label} — 🧭 **${data.stats?.totalKm || 0} km**`;
       if (type === "jobs") return `**${startIndex + i + 1}.** ${label} — 🚚 **${data.stats?.totalJobs || 0} zakázek**`;
+      if (type === "coal") return `**${startIndex + i + 1}.** ${label} — 🪨 **${data.coal || 0} ks**`;
       return `**${startIndex + i + 1}.** ${label} — ${G()} **${data.gold}**`;
     });
 
     let title = "🏆 Žebříček řidičů podle zlatých žetonů";
     if (type === "km") title = "🏆 Žebříček řidičů podle kilometrů";
     if (type === "jobs") title = "🏆 Žebříček řidičů podle počtu zakázek";
+    if (type === "coal") title = "🪨 Žebříček řidičů podle uhlí od čerta";
 
     return interaction.reply({
       content: `🏁 Žebříček vyžádal: ${interaction.user}`,
@@ -2842,7 +3189,7 @@ client.on("interactionCreate", async interaction => {
       { label: "TOP 25 žebříček", id: LIVE_LEADERBOARD_CHANNEL_ID, needSend: true },
       { label: "Pingiho obchod", id: SHOP_CHANNEL_ID, needSend: true },
       { label: "Admin log", id: ADMIN_LOG_CHANNEL_ID, needSend: true },
-      { label: "Denní zálohy", id: BACKUP_CHANNEL_ID, needSend: true },
+      { label: "Zálohy (10 min)", id: BACKUP_CHANNEL_ID, needSend: true },
       { label: "Ticket kanál", id: TICKET_CHANNEL_ID, needSend: false },
       { label: "Event log (hlášky)", id: EVENT_LOG_CHANNEL_ID, needSend: true, optional: true },
       { label: "Pingiho otázky", id: PINGI_QUIZ_CHANNEL_ID, needSend: true, optional: true }
@@ -2873,7 +3220,8 @@ client.on("interactionCreate", async interaction => {
       { label: "Advent Haul", id: ACHIEVEMENT_ROLES.adventHaul, needAssign: true },
       { label: "Zimní Sova", id: ACHIEVEMENT_ROLES.winterOwl, needAssign: true },
       { label: "Pingiho Hlava", id: ACHIEVEMENT_ROLES.pingiHead, needAssign: true },
-      { label: "Vánoční Parta", id: ACHIEVEMENT_ROLES.xmasCrew, needAssign: true }
+      { label: "Vánoční Parta", id: ACHIEVEMENT_ROLES.xmasCrew, needAssign: true },
+      { label: "Čertův švagr", id: ACHIEVEMENT_ROLES.devilsBrotherInLaw, needAssign: true }
     ];
     for (const rInfo of rolesToCheck) {
       const role = await guild.roles.fetch(rInfo.id).catch(() => null);
@@ -2932,7 +3280,7 @@ client.on("interactionCreate", async interaction => {
       `${routesComplete ? '✅' : '❌'} Databáze tras: **${ROUTES.length}/24** OK`,
       `${quizOk ? '✅' : '❌'} Pingiho kvíz: **${CHRISTMAS_QUESTIONS.length}** otázek, **${ANAGRAM_CITIES.length}** měst, noční klid 23–08h`,
       `🦌 Minihry připraveny: \`/kolo\`, \`/darky\`, \`/dostihy\``,
-      `🪙 Vlastní emoji: ${S()} & ${G()}`
+      `🪙 Vlastní emoji: ${S()} & ${G()} | 🪨 Uhlí + Čertův švagr OK`
     ];
     results.push(`**⚙️ Logika a simulace:**\n${logicLines.join('\n')}`);
 
@@ -2944,7 +3292,7 @@ client.on("interactionCreate", async interaction => {
       liveLines.push(`❌ Chyba zápisu na disk: \`${e.message}\``);
     }
 
-    try { await ensureShopMessage(); liveLines.push(`✅ Pingiho obchod (rozbalovací) aktualizován`); }
+    try { await ensureShopMessage(); liveLines.push(`✅ Pingiho obchod (rozbalovací + banner) aktualizován`); }
     catch (e) { liveLines.push(`❌ Pingiho obchod selhal: \`${e.message}\``); }
 
     try { await updateLiveLeaderboard(); liveLines.push(`✅ TOP 25 žebříček aktualizován`); }
@@ -3000,9 +3348,12 @@ client.on("interactionCreate", async interaction => {
     const user = interaction.options.getUser("uzivatel");
     const addGold = interaction.options.getInteger("zlate") || 0;
     const addSilver = interaction.options.getInteger("stribrne") || 0;
+    const addCoalAmt = interaction.options.getInteger("uhli") || 0;
     const tbNickRaw = interaction.options.getString("tb_nick");
 
-    if (addGold === 0 && addSilver === 0) return interaction.reply({ content: "❌ Zadej alespoň počet zlatých nebo stříbrných.", ephemeral: true });
+    if (addGold === 0 && addSilver === 0 && addCoalAmt === 0) {
+      return interaction.reply({ content: "❌ Zadej alespoň počet zlatých, stříbrných nebo uhlí.", ephemeral: true });
+    }
 
     let tbNameToUse = null;
     if (tbNickRaw) {
@@ -3016,15 +3367,20 @@ client.on("interactionCreate", async interaction => {
       tbNameToUse = primary.tbName;
     }
 
-    addTokens(tbNameToUse, addSilver, addGold);
+    if (addSilver !== 0 || addGold !== 0) addTokens(tbNameToUse, addSilver, addGold);
+    if (addCoalAmt !== 0) {
+      addCoal(tbNameToUse, addCoalAmt);
+      await checkAndGrantAchievementsAndStreaks(tbNameToUse, null, null, true);
+    }
     await updateLiveLeaderboard();
 
     const goldStr = `${addGold >= 0 ? '+' : ''}${addGold}`;
     const silverStr = `${addSilver >= 0 ? '+' : ''}${addSilver}`;
-    await sendAdminLog(`💰 **ADDPOINTS:** ${interaction.user} upravil žetony pro ${user} (**${tbNameToUse}**): ${G()} **${goldStr}**, ${S()} **${silverStr}**.`);
+    const coalStr = `${addCoalAmt >= 0 ? '+' : ''}${addCoalAmt}`;
+    await sendAdminLog(`💰 **ADDPOINTS:** ${interaction.user} upravil hodnoty pro ${user} (**${tbNameToUse}**): ${G()} **${goldStr}**, ${S()} **${silverStr}**, 🪨 **${coalStr}**.`);
 
     return interaction.reply({
-      content: `✅ Upraveno pro ${user} (**${tbNameToUse}**): ${G()} **${goldStr}**, ${S()} **${silverStr}**.`
+      content: `✅ Upraveno pro ${user} (**${tbNameToUse}**): ${G()} **${goldStr}**, ${S()} **${silverStr}**, 🪨 **${coalStr}**.`
     });
   }
 });
@@ -3293,19 +3649,19 @@ client.once("ready", async () => {
     `🟢 **Bot spuštěn** (${client.user.tag}).\n` +
     `🪙 Aktivní emoji: ${S()} & ${G()}\n` +
     `🎡 Fond kola štěstí: 🗺️ Mapové DLC **${mapLeft}/${WHEEL_LIMITS.map_dlc}** | 🔧 Tuning **${tuningLeft}/${WHEEL_LIMITS.tuning_dlc}** | 🎨 Paint Jobů rozdáno: **${config.wheelWon.paint_dlc}**\n` +
-    `⚡ Naplánováno zbývajících Happy Hour: **${upcomingHH}**`
+    `⚡ Naplánováno zbývajících Happy Hour: **${upcomingHH}** | 💾 Záloha: každých **10 min**`
   );
 
   ensureShopMessage().catch(console.error);
 
   autoUpdate().catch(console.error);
   checkHappyHourAnnouncements().catch(console.error);
-  runDailyBackupIfDue().catch(console.error);
+  runPeriodicBackupIfDue().catch(console.error);
 
   setInterval(() => {
     autoUpdate().catch(console.error);
     checkHappyHourAnnouncements().catch(console.error);
-    runDailyBackupIfDue().catch(console.error);
+    runPeriodicBackupIfDue().catch(console.error);
   }, 60 * 1000);
 
   updateLiveLeaderboard().catch(console.error);
