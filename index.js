@@ -72,8 +72,8 @@ const EVENT_FINISH_IMAGE = 'https://i.imgur.com/ohl017W.png';
 
 // Herní hodnoty a intervaly
 const BRAND_COLOR = 0xFF2C57;
-const CONVOY_WINDOW_MS = 5 * 60 * 1000;      // 5 minut rozestup pro Vánoční konvoj
-const CONVOY_BONUS_SILVER = 10;              // Odměna za konvoj
+const CONVOY_WINDOW_MS = 2 * 60 * 1000;      // 2 minuty rozestup pro Vánoční konvoj
+const CONVOY_BONUS_SILVER = 5;               // Odměna za konvoj
 const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;  // 10 minut křížová ochrana proti duplikátům (TB + TruckyApp)
 const MIN_VALID_KM = 100;                    // Anti-cheat limit (pod 100 km = podezření na teleportaci)
 const GIFT_GAME_COST = 5;                    // Vstupné do Hledání dárků (2 dárky = 3×, 3 dárky = 5×)
@@ -124,7 +124,8 @@ async function resolveCustomEmojis() {
 // ─────────────────────────────────────────────
 // KOLO ŠTĚSTÍ – GIF, LIMITY FONDU & OBRÁZKY VÝHER
 // ─────────────────────────────────────────────
-const WHEEL_SPIN_GIF = 'https://i.imgur.com/6l3Wlhj.gif';
+// Tip: Nahraj GIF na Imgur a vlož sem přímý odkaz končící na .gif
+const WHEEL_SPIN_GIF = 'https://cdn.jumpshare.com/preview/Bv6H_K-t6zPDn_ZIdFASczsskUn1TOVbAb17FDD4f3uZcgGqVIXyNhQUyjBt1uepRqqrWlBGJRROiicykbA-wJU9x-rDa7eNpOdGof-eC0U-kPHS19H4h3unf';
 const WHEEL_SPIN_DURATION_MS = 3500;
 
 const WHEEL_LIMITS = {
@@ -1345,7 +1346,7 @@ function markJobProcessed(messageId, jobId, driver, from, to, ts) {
 }
 
 // ─────────────────────────────────────────────
-// DETEKCE KONVOJE (paměť posledních 5 minut)
+// DETEKCE KONVOJE (paměť posledních 2 minut)
 // ─────────────────────────────────────────────
 const recentLiveJobs = [];
 
@@ -1384,7 +1385,7 @@ async function checkConvoyBonus(tbName, routeKey, ts) {
 
   await sendEventLog(
     `🎄 **Vánoční konvoj!**\n` +
-    `Řidiči ${rewardedNames.join(', ')} dokončili společně trasu **${formatRouteKey(routeKey)}** (do 5 minut od sebe) a každý získává bonus **+${CONVOY_BONUS_SILVER} ${S()}**!`
+    `Řidiči ${rewardedNames.join(', ')} dokončili společně trasu **${formatRouteKey(routeKey)}** (do 2 minut od sebe) a každý získává bonus **+${CONVOY_BONUS_SILVER} ${S()}**!`
   );
 }
 
@@ -1937,7 +1938,7 @@ function stemCzechWord(w) {
   if (dim !== w && dim.length >= 3) return dim;
 
   const suffixes = [
-    'ovou', 'ove', 'ovi', 'ami', 'emi', 'ama', 'ema', 'ych', 'ymi', 'imu', 'eho', 'emu',
+    'ami', 'emi', 'ama', 'ema', 'ych', 'ymi', 'imu', 'eho', 'emu',
     'ou', 'ek', 'ik', 'ka', 'ku', 'ky', 'ko', 'ce', 'ci', 'cu', 'em', 'um', 'im', 'ym', 'es', 'as', 'is',
     'a', 'e', 'i', 'o', 'u', 'y'
   ];
