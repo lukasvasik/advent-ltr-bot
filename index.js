@@ -8,6 +8,8 @@ import {
   ActionRowBuilder,
   ButtonBuilder,
   ButtonStyle,
+  StringSelectMenuBuilder,
+  StringSelectMenuOptionBuilder,
   AttachmentBuilder,
   PermissionFlagsBits
 } from 'discord.js';
@@ -44,23 +46,25 @@ const SHOP_CHANNEL_ID = process.env.SHOP_CHANNEL_ID || '1576719387367575745';   
 const ADMIN_LOG_CHANNEL_ID = process.env.ADMIN_LOG_CHANNEL_ID || '1578905091602124910';               // Admin log
 const TICKET_CHANNEL_ID = process.env.TICKET_CHANNEL_ID || '1225533050616676544';                     // Ticket kanál
 
-// Volitelné kanály z .env (doplň si na hostingu)
-const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || null;     // Hlášky Grinch/Santa/Konvoj
+// Volitelné kanály z .env
+const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || null;     // Hlášky Grinch/Santa/Konvoj/Anti-cheat
 const PINGI_QUIZ_CHANNEL_ID = process.env.PINGI_QUIZ_CHANNEL_ID || null;   // Kanál pro Pingiho otázky (každých 30 min)
 
 // Role
 const GOLD_ROLE_ID = '';                                                   // Vypnuto (stará role z 2025)
 const XMAS_TRUCKER_ROLE_ID = process.env.XMAS_TRUCKER_ROLE_ID || '';       // Role "Vánoční Trucker 26" (50 🥈)
-const ADMIN_ROLE_ID = process.env.ADMIN_ROLE_ID || '1131740494356037756';  // Ping role při výhře DLC
+const ADMIN_ROLE_ID = process.env.ADMIN_ROLE_ID || '1131740494356037756';  // Ping role při výhře DLC / anti-cheat
 
-// Obrázek tučňáka Pingiho (volitelné URL)
+// Obrázek tučňáka Pingiho & Finální obrázek eventu
 const PINGI_THUMBNAIL_URL = '';
+const EVENT_FINISH_IMAGE = 'https://i.imgur.com/ohl017W.png';
 
 // Herní hodnoty
 const BRAND_COLOR = 0xFF2C57;
 const CONVOY_WINDOW_MS = 5 * 60 * 1000;      // 5 minut rozestup pro Vánoční konvoj
 const CONVOY_BONUS_SILVER = 10;              // Odměna za konvoj
 const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;  // 10 minut křížová ochrana proti duplikátům (TB + TruckyApp)
+const MIN_VALID_KM = 100;                    // Anti-cheat limit (pod 100 km = podezření na teleportaci)
 const GIFT_GAME_COST = 5;                    // Vstupné do Hledání dárků (2 dárky = 3×, 3 dárky = 5×)
 const PINGI_QUIZ_REWARD_SILVER = 5;          // Odměna za Pingiho otázku / přesmyčku
 
@@ -92,63 +96,85 @@ if (!CLIENT_ID) console.warn('⚠️ CLIENT_ID chybí.');
 if (!GUILD_ID) console.warn('⚠️ GUILD_ID chybí.');
 
 // ─────────────────────────────────────────────
-// ADVENT 2026: ROUTES – 25 dní (6.12. 18:00 – 31.12. 18:00 CET)
+// ADVENT 2026: ROUTES – 24 dní (7.12. 18:00 – 31.12. 18:00 CET)
 // ─────────────────────────────────────────────
 const YEAR = 2026;
-const EVENT_START = Date.UTC(YEAR, 11, 6, 17, 0, 0); // 6.12.2026 18:00 CET = 17:00 UTC
+const EVENT_START = Date.UTC(YEAR, 11, 7, 17, 0, 0);  // 7.12.2026 18:00 CET = 17:00 UTC
+const EVENT_END   = Date.UTC(YEAR, 11, 31, 17, 0, 0); // 31.12.2026 18:00 CET = 17:00 UTC
 
-// Šablona pro 25 dní – až pošleš města a Imgur URL, jen to tu přepíšeme
-const ROUTES = Array.from({ length: 25 }, (_, i) => {
-  const day = i + 1;
-  return {
-    day,
-    activeImage: "https://i.imgur.com/HPMLtys.png",
-    expiredImage: "https://i.imgur.com/khFtCVK.png",
-    mapUrl: "https://i.imgur.com/rk0hYlg.png",
-    from: `MěstoStart${day}`,
-    to: `MěstoCíl${day}`,
-    distance: "500 km",
-    silver: day % 2 === 1 ? 10 : 5,
-    gold: day % 2 === 0 ? 1 : 0
-  };
-});
+const ROUTES = [
+  { day: 1,  from: "Klagenfurt", to: "Bratislava", distance: "360 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/K1hEJya.png", expiredImage: "https://i.imgur.com/eQtlw3l.png", mapUrl: "https://i.imgur.com/z8qCE7f.png" },
+  { day: 2,  from: "Paříž",      to: "Londýn",     distance: "420 km", silver: 1, gold: 1, activeImage: "https://i.imgur.com/5a4kbtB.png", expiredImage: "https://i.imgur.com/ihPF1np.png", mapUrl: "https://i.imgur.com/UfQyMFA.png" },
+  { day: 3,  from: "Antverpy",   to: "Groningen",  distance: "368 km", silver: 2, gold: 0, activeImage: "https://i.imgur.com/vvMS5rp.png", expiredImage: "https://i.imgur.com/oGkxaYv.png", mapUrl: "https://i.imgur.com/tSWYpHD.png" },
+  { day: 4,  from: "Mnichov",    to: "Curych",     distance: "413 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/t8XYIeg.png", expiredImage: "https://i.imgur.com/VvYwNwE.png", mapUrl: "https://i.imgur.com/n0iP1Uy.png" },
+  { day: 5,  from: "Linec",      to: "Vratislav",  distance: "455 km", silver: 1, gold: 1, activeImage: "https://i.imgur.com/NgvWvQo.png", expiredImage: "https://i.imgur.com/NnJ5NZu.png", mapUrl: "https://i.imgur.com/hQq4r0o.png" },
+  { day: 6,  from: "Lucemburk",  to: "Eindhoven",  distance: "317 km", silver: 2, gold: 0, activeImage: "https://i.imgur.com/3AeZMEv.png", expiredImage: "https://i.imgur.com/5F4D6PX.png", mapUrl: "https://i.imgur.com/Yn430Vc.png" },
+  { day: 7,  from: "Rostock",    to: "Osnabrück",  distance: "407 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/dSGwDvF.png", expiredImage: "https://i.imgur.com/QyxOYRg.png", mapUrl: "https://i.imgur.com/R6s7h5F.png" },
+  { day: 8,  from: "Bern",       to: "Mannheim",   distance: "407 km", silver: 0, gold: 1, activeImage: "https://i.imgur.com/2sfSVXn.png", expiredImage: "https://i.imgur.com/ewDHuOH.png", mapUrl: "https://i.imgur.com/gVul0T9.png" },
+  { day: 9,  from: "Cardiff",    to: "Grimsby",    distance: "377 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/w2rUSoc.png", expiredImage: "https://i.imgur.com/kehZlEJ.png", mapUrl: "https://i.imgur.com/UOBQ5Aw.png" },
+  { day: 10, from: "Hannover",   to: "Norimberk",  distance: "412 km", silver: 0, gold: 1, activeImage: "https://i.imgur.com/vcGwKcg.png", expiredImage: "https://i.imgur.com/Me7gymh.png", mapUrl: "https://i.imgur.com/mCBdZNm.png" },
+  { day: 11, from: "Dortmund",   to: "Berlín",     distance: "467 km", silver: 1, gold: 1, activeImage: "https://i.imgur.com/18gwZ0O.png", expiredImage: "https://i.imgur.com/pmv7lAQ.png", mapUrl: "https://i.imgur.com/GAyL6IP.png" },
+  { day: 12, from: "Duisburg",   to: "Calais",     distance: "395 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/yrxgxDs.png", expiredImage: "https://i.imgur.com/0j0ERMY.png", mapUrl: "https://i.imgur.com/ipJTjRG.png" },
+  { day: 13, from: "Plymouth",   to: "Dover",      distance: "452 km", silver: 2, gold: 1, activeImage: "https://i.imgur.com/0TnFdYF.png", expiredImage: "https://i.imgur.com/kSyiqwu.png", mapUrl: "https://i.imgur.com/r26Pxxj.png" },
+  { day: 14, from: "Janov",      to: "Lyon",       distance: "498 km", silver: 4, gold: 0, activeImage: "https://i.imgur.com/NipP9lx.png", expiredImage: "https://i.imgur.com/A72XvL7.png", mapUrl: "https://i.imgur.com/zpZGwEl.png" },
+  { day: 15, from: "Graz",       to: "Brno",       distance: "288 km", silver: 2, gold: 0, activeImage: "https://i.imgur.com/PMHvSwA.png", expiredImage: "https://i.imgur.com/NNyCdWZ.png", mapUrl: "https://i.imgur.com/VM4Jm1Z.png" },
+  { day: 16, from: "Aberdeen",   to: "Carlisle",   distance: "380 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/4bPTCzN.png", expiredImage: "https://i.imgur.com/t0kbfai.png", mapUrl: "https://i.imgur.com/BR020nO.png" },
+  { day: 17, from: "Brusel",     to: "Kassel",     distance: "351 km", silver: 2, gold: 0, activeImage: "https://i.imgur.com/EYKnOq2.png", expiredImage: "https://i.imgur.com/w9YqEOp.png", mapUrl: "https://i.imgur.com/h3qeeMe.png" },
+  { day: 18, from: "Bratislava", to: "Praha",      distance: "308 km", silver: 3, gold: 1, activeImage: "https://i.imgur.com/9mEKWEY.png", expiredImage: "https://i.imgur.com/KwVTWqi.png", mapUrl: "https://i.imgur.com/rgv5SzT.png" },
+  { day: 19, from: "Praha",      to: "Magdeburg",  distance: "418 km", silver: 2, gold: 0, activeImage: "https://i.imgur.com/aP45OlI.png", expiredImage: "https://i.imgur.com/CWw8PcY.png", mapUrl: "https://i.imgur.com/u3vfBRr.png" },
+  { day: 20, from: "Amsterdam",  to: "Kolín",      distance: "322 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/YslBqAA.png", expiredImage: "https://i.imgur.com/P3GkdQx.png", mapUrl: "https://i.imgur.com/jY5KvIk.png" },
+  { day: 21, from: "Manchester", to: "Edinburgh",  distance: "357 km", silver: 3, gold: 0, activeImage: "https://i.imgur.com/BHka57R.png", expiredImage: "https://i.imgur.com/PDzEpfA.png", mapUrl: "https://i.imgur.com/tGMZqo2.png" },
+  { day: 22, from: "Salzburg",   to: "Verona",     distance: "490 km", silver: 1, gold: 2, activeImage: "https://i.imgur.com/vMeys9K.png", expiredImage: "https://i.imgur.com/X4hnBu4.png", mapUrl: "https://i.imgur.com/5G2Nznd.png" },
+  { day: 23, from: "Štětín",     to: "Vratislav",  distance: "340 km", silver: 2, gold: 0, activeImage: "https://i.imgur.com/iDZys7Y.png", expiredImage: "https://i.imgur.com/tmlPVR9.png", mapUrl: "https://i.imgur.com/4rMpMcq.png" },
+  { day: 24, from: "Štrasburk",  to: "Miláno",     distance: "457 km", silver: 2, gold: 1, activeImage: "https://i.imgur.com/sEXcy7t.png", expiredImage: "https://i.imgur.com/IGay4XW.png", mapUrl: "https://i.imgur.com/q3FxpSk.png" }
+];
 
 // ─────────────────────────────────────────────
-// PINGIHO OBCHOD – položky
+// PINGIHO OBCHOD – položky (pro rozbalovací menu)
 // ─────────────────────────────────────────────
 const SHOP_ITEMS = {
   zimni_pneu: {
     id: 'zimni_pneu',
+    emoji: '❄️',
     name: '❄️ Zimní pneumatiky',
-    buttonLabel: '❄️ Zimní pneu (30 🥈)',
+    menuLabel: 'Zimní pneumatiky — 30 🥈',
+    menuDesc: '2× stříbrné na 24h + ochrana před kalamitou a náledím.',
     price: 30,
     desc: '2× stříbrné žetony z eventových zakázek na 24 hodin + ochrana před Sněhovou kalamitou a Náledím.'
   },
   sane: {
     id: 'sane',
+    emoji: '⏰',
     name: '⏰ Sáně na poslední chvíli',
-    buttonLabel: '⏰ Sáně +2h (10 🥈)',
+    menuLabel: 'Sáně na poslední chvíli — 10 🥈',
+    menuDesc: 'Jednorázově prodlouží čas na denní trasu o +2 hodiny.',
     price: 10,
     desc: 'Jednorázově prodlouží čas na dokončení denní trasy o +2 hodiny (do 20:00).'
   },
   ctyrlistek: {
     id: 'ctyrlistek',
+    emoji: '🍀',
     name: '🍀 Čtyřlístek štěstí',
-    buttonLabel: '🍀 Čtyřlístek (25 🥈)',
+    menuLabel: 'Čtyřlístek štěstí — 25 🥈',
+    menuDesc: '2× šance na výhru DLC a zlatých při příštím /kolo.',
     price: 25,
     desc: 'Jednorázově zdvojnásobí šanci na výhru DLC a zlatých žetonů při příštím zatočení v /kolo.'
   },
   talisman: {
     id: 'talisman',
+    emoji: '🛡️',
     name: '🛡️ Ochranný Talisman',
-    buttonLabel: '🛡️ Talisman (20 🥈)',
+    menuLabel: 'Ochranný Talisman — 20 🥈',
+    menuDesc: 'Jednorázová ochrana před Grinchem nebo Trollem na cestě.',
     price: 20,
     desc: 'Jednorázově tě ochrání před Grinchem nebo Trollem na cestě.'
   },
   trucker_role: {
     id: 'trucker_role',
+    emoji: '🎅',
     name: '🎅 Vánoční Trucker 26',
-    buttonLabel: '🎅 Role Trucker 26 (50 🥈)',
+    menuLabel: 'Role Vánoční Trucker 26 — 50 🥈',
+    menuDesc: 'Speciální vánoční role na našem Discord serveru.',
     price: 50,
     desc: 'Speciální vánoční role na Discordu.'
   }
@@ -158,7 +184,6 @@ const SHOP_ITEMS = {
 // 400 VÁNOČNÍCH OTÁZEK + 30 MĚST PRO PINGIHO
 // ─────────────────────────────────────────────
 const CHRISTMAS_QUESTIONS = [
-  // 1–50: České vánoční tradice a zvyky
   ["Jaký symbol se má objevit v rozkrojeném jablku pro zdraví?", "hvězdička|hvězda"],
   ["Jaké zvíře uvidí ten, kdo se na Štědrý den postí?", "zlaté prasátko|prasátko|zlaté prase|prase"],
   ["Kolik svíček má tradiční adventní věnec?", "4|čtyři"],
@@ -209,8 +234,6 @@ const CHRISTMAS_QUESTIONS = [
   ["Co si děti píší Ježíškovi před Vánocemi?", "dopis|přání|seznam přání"],
   ["Jak se jmenuje předvánoční kalendář s 24 okénky?", "adventní kalendář"],
   ["Který měsíc je v roce poslední a patří Vánocům?", "prosinec"],
-
-  // 51–100: Vánoční jídlo, cukroví a pití
   ["Která ryba je nejtradičnější na českém štědrovečerním stole?", "kapr"],
   ["Jaká příloha se v Česku nejčastěji podává ke smaženému kaprovi?", "bramborový salát|salát"],
   ["Jak se jmenuje staročeské vánoční jídlo z krup a hub?", "kuba|černý kuba"],
@@ -261,8 +284,6 @@ const CHRISTMAS_QUESTIONS = [
   ["Který teplý nealkoholický nápoj z jablek se pije na trzích?", "horký mošt|mošt|jablečný mošt"],
   ["Jak se jmenuje sladké pečivo z lístkového těsta s jablky a skořicí?", "štrúdl|závin"],
   ["Jaký nápoj se tradičně pije o půlnoci na Silvestra?", "šampaňské|sekt|bohemia sekt"],
-
-  // 101–160: České a světové vánoční pohádky a filmy
   ["Jak se jmenuje slavná pohádka z roku 1973 s Libuší Šafránkovou?", "tři oříšky pro popelku|popelka"],
   ["Jak se jmenoval kůň Popelky v Třech oříšcích?", "jurášek"],
   ["Jak se jmenovala sova v Třech oříšcích pro Popelku?", "rozárka"],
@@ -323,8 +344,6 @@ const CHRISTMAS_QUESTIONS = [
   ["Jak se jmenuje česká pohádka o Plaváčkovi a třech zlatých vlasech?", "tři zlaté vlasy děda vševěda"],
   ["Jakou známou větou končí většina českých pohádek ('Zazvonil zvonec a ...')?", "pohádky je konec"],
   ["Jak se jmenuje vánoční animák na Netflixu o pošťákovi a výrobci hraček?", "klaus"],
-
-  // 161–215: Koledy, vánoční hudba a postavy
   ["Jak se jmenuje rakouská koleda začínající 'Tichá noc, svatá noc'?", "tichá noc|silent night"],
   ["Doplň koledu: 'Půjdem spolu do Betléma, dujdaj, dujdaj, ...'", "dujdaj dá|dá"],
   ["Jak se jmenuje sob Santa Clause s červeným nosem?", "rudolf|rudolph"],
@@ -380,8 +399,6 @@ const CHRISTMAS_QUESTIONS = [
   ["Co má Santa Claus přes rameno plné dárků?", "pytel"],
   ["Čím jezdí Santa Claus po obloze?", "sáně|saně"],
   ["Jaký zvuk dělá Santa Claus, když se směje?", "ho ho ho|hohoho"],
-
-  // 216–265: Zima, sníh, počasí a příroda
   ["Kolik cípů má každá skutečná sněhová vločka?", "6|šest"],
   ["Jak se nazývá den kolem 21. prosince, kdy je nejkratší den?", "zimní slunovrat|slunovrat"],
   ["Jaká je v Česku minimální hloubka dezénu zimních pneu u osobáku (v mm)?", "4|4 mm|čtyři"],
@@ -432,8 +449,6 @@ const CHRISTMAS_QUESTIONS = [
   ["Jaké roční období nastává po zimě?", "jaro"],
   ["Jaké roční období předchází zimě?", "podzim"],
   ["Který den v prosinci začíná astronomická zima?", "21|21.|21.12|21. prosince"],
-
-  // 266–315: Vánoce ve světě a historie
   ["V jakém státě se slaví Vánoce v létě na pláži?", "austrálie|nový zéland"],
   ["Které město v Německu je proslulé jedním z nejstarších vánočních trhů (Christkindlesmarkt)?", "norimberk"],
   ["V jaké zemi lidé na Vánoce tradičně jedí kuře z KFC?", "japonsko"],
@@ -484,8 +499,6 @@ const CHRISTMAS_QUESTIONS = [
   ["V jakém roce se narodil Ježíš podle našeho letopočtu (přibližně)?", "0|1"],
   ["Kolik dní je mezi Štědrým dnem a Silvestrem?", "7|sedm"],
   ["Jak se jmenuje první den nového roku (1. ledna)?", "nový rok"],
-
-  // 316–370: Kamiony, doprava, zimní řízení a ETS2
   ["Ve kterém roce vyšla hra Euro Truck Simulator 2?", "2012"],
   ["Jak se jmenuje český výrobce hry Euro Truck Simulator 2?", "scs software|scs"],
   ["Jak se nazývá každoroční vánoční event od SCS Software na World of Trucks?", "christmas winterland|winterland|christmas event"],
@@ -541,8 +554,6 @@ const CHRISTMAS_QUESTIONS = [
   ["Jak se jmenuje slavný alpský tunel ve Švýcarsku dlouhý téměř 17 km?", "gotthard|gotthardský tunel"],
   ["Které město v Polsku je známé obřím přístavem u Baltského moře?", "gdaňsk|štětín|gdyně"],
   ["Které město v Nizozemsku má největší námořní přístav v Evropě?", "rotterdam"],
-
-  // 371–400: Zimní sporty, Silvestr a vánoční zajímavosti
   ["Který zimní sport se hraje na ledě s pukem a hokejkou?", "hokej|lední hokej"],
   ["Který zimní sport spojuje běh na lyžích a střelbu z malorážky?", "biatlon"],
   ["Jak se jmenuje olympijský sport na ledě s kameny a košťaty?", "curling"],
@@ -609,11 +620,11 @@ const ANAGRAM_CITIES = [
 ];
 
 // ─────────────────────────────────────────────
-// ADVENT – časová okna a pomocné funkce
+// ADVENT – časová okna (Den 1 = 7.12. 18:00 CET)
 // ─────────────────────────────────────────────
 function getWindow(day) {
-  const start = Date.UTC(YEAR, 11, 5 + day, 17, 0, 0);
-  const end   = Date.UTC(YEAR, 11, 6 + day, 17, 0, 0);
+  const start = Date.UTC(YEAR, 11, 6 + day, 17, 0, 0); // 18:00 CET = 17:00 UTC
+  const end   = Date.UTC(YEAR, 11, 7 + day, 17, 0, 0);
   return { start, end };
 }
 
@@ -647,7 +658,7 @@ function buildEmbed(route, state) {
 
   let description = "";
   let imageUrl = "";
-  const color = 16731212;
+  const color = state === "ACTIVE" ? BRAND_COLOR : 0x555555;
 
   if (state === "ACTIVE") {
     const rewardParts = [];
@@ -656,25 +667,23 @@ function buildEmbed(route, state) {
     const rewardStr = rewardParts.length ? rewardParts.join(' + ') : '—';
 
     description =
-      `**Trasa je právě AKTIVNÍ!**\n\n` +
-      `**Start:** ${route.from}\n` +
-      `**Cíl:** ${route.to}\n` +
-      `**Délka:** ${route.distance}\n` +
+      `**Trasa je právě AKTIVNÍ!** *(uznává se v obou směrech)*\n\n` +
+      `**Trasa:** ${route.from} ↔ ${route.to}\n` +
+      `**Orientační délka:** ${route.distance}\n` +
       `**Odměna:** ${rewardStr}\n` +
       `**Čas:** ${timeText}\n\n` +
       `Klikni na tlačítko níže a otevři si mapu trasy 👇`;
     imageUrl = route.activeImage;
   } else {
     description =
-      `**Tato vánoční trasa už není dostupná.**\n` +
-      `Podívej se na další okénka adventního kalendáře!`;
+      `**Tato vánoční trasa už je UKONČENÁ.**\n` +
+      `Žetony za ni už nezískáš, ale mapu si stále můžeš prohlédnout tlačítkem níže.`;
     imageUrl = route.expiredImage;
   }
 
   return {
     title: `🎄 Adventní kalendář 2026 – Den #${route.day}`,
     description,
-    url: route.mapUrl,
     color,
     footer: {
       text: `LTR Adventní kalendář 2026 • Den ${route.day} z ${ROUTES.length}`,
@@ -687,13 +696,14 @@ function buildEmbed(route, state) {
   };
 }
 
-function buildButton(route) {
+function buildRouteButton(route, state) {
+  const isExpired = state === "EXPIRED";
   return [
     new ActionRowBuilder().addComponents(
       new ButtonBuilder()
-        .setLabel("Klikni pro mapu trasy")
-        .setStyle(ButtonStyle.Link)
-        .setURL(route.mapUrl)
+        .setCustomId(`route_map_${route.day}`)
+        .setLabel(isExpired ? "🔒 Trasa je neaktivní (Zobrazit mapu)" : "🗺️ Zobrazit mapu trasy")
+        .setStyle(isExpired ? ButtonStyle.Secondary : ButtonStyle.Primary)
     )
   ];
 }
@@ -709,39 +719,54 @@ function normalizeLocation(raw) {
 }
 
 // ─────────────────────────────────────────────
-// Normalizace měst + aliasy
+// Normalizace měst + aliasy pro všech 24 tras
 // ─────────────────────────────────────────────
 const CITY_SYNONYMS = {
-  'praha': 'prague', 'prague': 'prague', 'prag': 'prague',
-  'berlin': 'berlin', 'berlín': 'berlin',
-  'amsterdam': 'amsterdam', 'amsterodam': 'amsterdam',
+  'klagenfurt': 'klagenfurt', 'klagenfurt am worthersee': 'klagenfurt', 'celovec': 'klagenfurt',
+  'bratislava': 'bratislava', 'pressburg': 'bratislava',
   'paris': 'paris', 'pariz': 'paris',
-  'strasbourg': 'strasbourg', 'strasburg': 'strasbourg', 'strassburg': 'strasbourg', 'strasburk': 'strasbourg', 'štrasburk': 'strasbourg',
-  'cologne': 'cologne', 'kolin': 'cologne', 'kolín': 'cologne', 'koln': 'cologne', 'köln': 'cologne', 'koln am rhein': 'cologne', 'kolin nad rynem': 'cologne',
-  'lyon': 'lyon',
-  'milan': 'milan', 'milano': 'milan', 'milán': 'milan',
-  'ljubljana': 'ljubljana', 'lublana': 'ljubljana', 'lublaň': 'ljubljana', 'lublan': 'ljubljana',
-  'budapest': 'budapest', 'budapeste': 'budapest',
-  'truckersmp hq': 'truckersmp hq', 'tmp hq': 'truckersmp hq',
-  'brno': 'brno', 'brunn': 'brno',
-  'vienna': 'vienna', 'wien': 'vienna', 'vieden': 'vienna', 'viden': 'vienna',
-  'salzburg': 'salzburg', 'salcburk': 'salzburg',
+  'london': 'london', 'londyn': 'london', 'londres': 'london',
+  'antwerp': 'antwerp', 'antverpy': 'antwerp', 'antwerpen': 'antwerp', 'anvers': 'antwerp',
+  'groningen': 'groningen',
+  'munich': 'munich', 'munchen': 'munich', 'mnichov': 'munich',
   'zurich': 'zurich', 'zuerich': 'zurich', 'zurych': 'zurich', 'curych': 'zurich',
-  'frankfurt': 'frankfurt', 'frankfurt am main': 'frankfurt', 'frankfurt nad mohanem': 'frankfurt',
-  'copenhagen': 'copenhagen', 'kobenhavn': 'copenhagen', 'kodan': 'copenhagen',
+  'linz': 'linz', 'linec': 'linz',
+  'wroclaw': 'wroclaw', 'breslau': 'wroclaw', 'vratislav': 'wroclaw',
+  'luxembourg': 'luxembourg', 'luxemburg': 'luxembourg', 'lucemburk': 'luxembourg',
+  'eindhoven': 'eindhoven',
+  'rostock': 'rostock',
+  'osnabruck': 'osnabruck', 'osnabrueck': 'osnabruck',
+  'bern': 'bern', 'berne': 'bern',
+  'mannheim': 'mannheim',
+  'cardiff': 'cardiff',
+  'grimsby': 'grimsby',
+  'hannover': 'hannover', 'hanover': 'hannover',
+  'nuremberg': 'nuremberg', 'nurnberg': 'nuremberg', 'nuernberg': 'nuremberg', 'norimberk': 'nuremberg',
+  'dortmund': 'dortmund',
+  'berlin': 'berlin', 'berlín': 'berlin',
   'duisburg': 'duisburg',
   'calais': 'calais',
-  'london': 'london', 'londyn': 'london', 'londres': 'london',
-  'warsaw': 'warsaw', 'warszawa': 'warsaw', 'varsava': 'warsaw',
-  'bratislava': 'bratislava', 'pressburg': 'bratislava',
-  'hamburg': 'hamburg', 'hamburk': 'hamburg',
-  'munich': 'munich', 'munchen': 'munich', 'mnichov': 'munich',
-  'dresden': 'dresden', 'drazdany': 'dresden',
-  'leipzig': 'leipzig', 'lipsko': 'leipzig',
-  'linz': 'linz', 'linec': 'linz',
+  'plymouth': 'plymouth',
+  'dover': 'dover',
+  'genoa': 'genoa', 'genova': 'genoa', 'janov': 'genoa',
+  'lyon': 'lyon',
+  'graz': 'graz', 'styrsky hradec': 'graz', 'st hradec': 'graz',
+  'brno': 'brno', 'brunn': 'brno',
+  'aberdeen': 'aberdeen',
+  'carlisle': 'carlisle',
+  'brussels': 'brussels', 'bruxelles': 'brussels', 'brussel': 'brussels', 'brusel': 'brussels',
+  'kassel': 'kassel',
+  'praha': 'prague', 'prague': 'prague', 'prag': 'prague',
+  'magdeburg': 'magdeburg',
+  'amsterdam': 'amsterdam', 'amsterodam': 'amsterdam',
+  'cologne': 'cologne', 'kolin': 'cologne', 'kolín': 'cologne', 'koln': 'cologne', 'köln': 'cologne', 'koln am rhein': 'cologne', 'kolin nad rynem': 'cologne',
+  'manchester': 'manchester',
+  'edinburgh': 'edinburgh',
+  'salzburg': 'salzburg', 'salcburk': 'salzburg',
+  'verona': 'verona',
   'szczecin': 'szczecin', 'stettin': 'szczecin', 'stetin': 'szczecin',
-  'poznan': 'poznan', 'posen': 'poznan',
-  'wroclaw': 'wroclaw', 'breslau': 'wroclaw', 'vratislav': 'wroclaw'
+  'strasbourg': 'strasbourg', 'strasburg': 'strasbourg', 'strassburg': 'strasbourg', 'strasburk': 'strasbourg', 'štrasburk': 'strasbourg',
+  'milan': 'milan', 'milano': 'milan', 'milán': 'milan'
 };
 
 function normalizeCityName(raw) {
@@ -750,6 +775,7 @@ function normalizeCityName(raw) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[øØ]/g, 'o')
+    .replace(/[łŁ]/g, 'l')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
@@ -762,6 +788,7 @@ function normalizeCityName(raw) {
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .replace(/[øØ]/g, 'o')
+      .replace(/[łŁ]/g, 'l')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, ' ')
       .trim();
@@ -825,7 +852,7 @@ function extractJobDataFromEmbed(embed) {
   let km = null;
   const kmMatch =
     allText.match(/(?:Uznaná vzdálenost|Uznana vzdalenost|Distance|Driven Distance|Vzdálenost|Vzdialenosť|Trajet|Strecke|Przejechany dystans)\s*[:\n]?\s*([\d\s.,]+)\s*(km|mi)/im) ||
-    allText.match(/(?:^|\s)([\d\s.,]{2,8})\s*(km|mi)(?:\s|$)/i);
+    allText.match(/(?:^|\s)([\d\s.,]{1,8})\s*(km|mi)(?:\s|$)/i);
 
   if (kmMatch) {
     const parsed = Number(kmMatch[1].replace(/\s+/g, '').replace(',', '.'));
@@ -1017,7 +1044,6 @@ async function tryAutoLinkTbToDiscord(tbName) {
       entry.discordId = member.id;
       saveTokens(tokens);
       console.log(`🤝 AUTO-LINK: "${entry.tbName}" -> ${member.user.tag}`);
-      await tryAssignGoldRoleForTb(entry.tbName);
     }
   } catch (err) {
     console.warn(`AUTO-LINK chyba (${tbName}):`, err.message);
@@ -1142,7 +1168,6 @@ async function rollRoadEvent(tbName, nowMs) {
 
   if (roll < 35) {
     addTokens(entry.tbName, 0, 1);
-    await tryAssignGoldRoleForTb(entry.tbName);
     await sendEventLog(`✨ **Vánoční zázrak!** ${userTag} chytil prázdnou dálnici a zelenou vlnu — získává **+1 🥇** navíc!`);
     return { invalidated: false };
   }
@@ -1160,7 +1185,6 @@ async function rollRoadEvent(tbName, nowMs) {
     } else {
       const goldWon = Math.random() < 0.7 ? 1 : 2;
       addTokens(entry.tbName, 0, goldWon);
-      await tryAssignGoldRoleForTb(entry.tbName);
       await sendEventLog(`📦 **Zapomenutý balíček!** ${userTag} rozbalil nalezený dárek a našel v něm **+${goldWon} 🥇**!`);
     }
     return { invalidated: false };
@@ -1231,6 +1255,7 @@ if (!config.messages) config.messages = {};
 if (config.lastPublishedDay == null) config.lastPublishedDay = 0;
 if (config.liveLeaderboardMessageId === undefined) config.liveLeaderboardMessageId = null;
 if (config.shopMessageId === undefined) config.shopMessageId = null;
+if (config.eventFinishedAnnounced === undefined) config.eventFinishedAnnounced = false;
 if (!config.wheelWon) config.wheelWon = { map_dlc: 0, tuning_dlc: 0, paint_dlc: 0 };
 
 async function sendEventLog(content) {
@@ -1254,25 +1279,8 @@ async function sendAdminLog(content) {
   }
 }
 
-async function tryAssignGoldRoleForTb(tbName) {
-  if (!GOLD_ROLE_ID) return; // Vypnuto
-  const key = findExistingTbKey(tbName) || tbName;
-  const entry = tokens[key];
-  if (!entry || entry.gold < 5 || !entry.discordId || !GUILD_ID) return;
-  try {
-    const guild = await client.guilds.fetch(GUILD_ID);
-    const member = await guild.members.fetch(entry.discordId);
-    if (!member.roles.cache.has(GOLD_ROLE_ID)) {
-      await member.roles.add(GOLD_ROLE_ID, 'Získáno alespoň 5 zlatých žetonů v adventním kalendáři 2026');
-      await sendAdminLog(`🎖️ **GOLD role přidělena:** <@${entry.discordId}> (TB: **${key}**) dosáhl 5+ zlatých žetonů.`);
-    }
-  } catch (err) {
-    console.warn(`Nemohu přidat roli GOLD (${key}):`, err.message);
-  }
-}
-
 // ─────────────────────────────────────────────
-// PINGIHO OBCHOD – trvalý embed s tlačítky
+// PINGIHO OBCHOD – trvalý embed s rozbalovací nabídkou
 // ─────────────────────────────────────────────
 function buildPingiShopPayload() {
   const itemLines = Object.values(SHOP_ITEMS)
@@ -1282,7 +1290,7 @@ function buildPingiShopPayload() {
   const embed = {
     title: "🐧 Pingiho vánoční obchod 2026",
     description:
-      `*„Čau řidiči! Já jsem tučňák Pingi a mám pro tebe pořádnou zimní výbavu na silnice. Stačí kliknout na tlačítko níže a hned ti to přibalím do kabiny!“*\n\n` +
+      `*„Čau řidiči! Já jsem tučňák Pingi a mám pro tebe pořádnou zimní výbavu na silnice. Stačí si vybrat v rozbalovací nabídce níže a hned ti to přibalím do kabiny!“*\n\n` +
       itemLines +
       `\n\n**🎁 Vánoční dárek kolegovi** — **15 🥈**\n` +
       `Chceš někomu udělat radost? Použij příkaz \`/darek @uzivatel\` a Pingi mu doručí **10–25 🥈** nebo **1 🥇**!`,
@@ -1292,19 +1300,26 @@ function buildPingiShopPayload() {
 
   if (PINGI_THUMBNAIL_URL) embed.thumbnail = { url: PINGI_THUMBNAIL_URL };
 
-  const row1 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('shop_buy_zimni_pneu').setLabel(SHOP_ITEMS.zimni_pneu.buttonLabel).setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('shop_buy_sane').setLabel(SHOP_ITEMS.sane.buttonLabel).setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('shop_buy_ctyrlistek').setLabel(SHOP_ITEMS.ctyrlistek.buttonLabel).setStyle(ButtonStyle.Primary)
-  );
+  const selectMenu = new StringSelectMenuBuilder()
+    .setCustomId('pingi_shop_select')
+    .setPlaceholder('Vyber položku k nákupu nebo zkontroluj stav.')
+    .addOptions(
+      ...Object.values(SHOP_ITEMS).map(item =>
+        new StringSelectMenuOptionBuilder()
+          .setLabel(item.menuLabel)
+          .setDescription(item.menuDesc)
+          .setValue(item.id)
+          .setEmoji(item.emoji)
+      ),
+      new StringSelectMenuOptionBuilder()
+        .setLabel('Můj stav žetonů & inventář')
+        .setDescription('Zobrazí tvůj aktuální počet žetonů a aktivní boosty.')
+        .setValue('balance')
+        .setEmoji('💰')
+    );
 
-  const row2 = new ActionRowBuilder().addComponents(
-    new ButtonBuilder().setCustomId('shop_buy_talisman').setLabel(SHOP_ITEMS.talisman.buttonLabel).setStyle(ButtonStyle.Primary),
-    new ButtonBuilder().setCustomId('shop_buy_trucker_role').setLabel(SHOP_ITEMS.trucker_role.buttonLabel).setStyle(ButtonStyle.Success),
-    new ButtonBuilder().setCustomId('shop_balance').setLabel('💰 Můj stav & inventář').setStyle(ButtonStyle.Secondary)
-  );
-
-  return { embeds: [embed], components: [row1, row2] };
+  const row = new ActionRowBuilder().addComponents(selectMenu);
+  return { embeds: [embed], components: [row] };
 }
 
 async function ensureShopMessage() {
@@ -1328,7 +1343,7 @@ async function ensureShopMessage() {
     const newMsg = await channel.send(payload);
     config.shopMessageId = newMsg.id;
     saveConfig(config);
-    console.log(`🐧 Pingiho obchod publikován v kanálu ${SHOP_CHANNEL_ID}.`);
+    console.log(`🐧 Pingiho obchod (rozbalovací) publikován v kanálu ${SHOP_CHANNEL_ID}.`);
   } catch (err) {
     console.warn('Chyba při publikování Pingiho obchodu:', err.message);
   }
@@ -1564,7 +1579,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("preview")
     .setDescription("Náhled adventní trasy pro konkrétní den.")
-    .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–25)").setRequired(true).setMinValue(1).setMaxValue(25)),
+    .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–24)").setRequired(true).setMinValue(1).setMaxValue(24)),
   new SlashCommandBuilder()
     .setName("leaderboard")
     .setDescription("Zobrazí žebříček řidičů – zlaté žetony, kilometry nebo zakázky.")
@@ -1594,7 +1609,7 @@ const commands = [
   new SlashCommandBuilder()
     .setName("publish_day")
     .setDescription("ADMIN: ručně zveřejní vybraný adventní den v tomto kanálu.")
-    .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–25)").setRequired(true).setMinValue(1).setMaxValue(25))
+    .addIntegerOption(o => o.setName("den").setDescription("Číslo dne (1–24)").setRequired(true).setMinValue(1).setMaxValue(24))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
     .setName("pingi-otazka")
@@ -1611,6 +1626,19 @@ const commands = [
   new SlashCommandBuilder()
     .setName("admin-dump")
     .setDescription("ADMIN: exportuje tokens.json se žetony.")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("admin-test")
+    .setDescription("ADMIN: kompletní diagnostika a problikání všech komponent bota.")
+    .addBooleanOption(o =>
+      o.setName("vizualni_ukazky")
+        .setDescription("Zobrazit i náhledy tras, finálního banneru a GIFu kola? (výchozí: Ano)")
+        .setRequired(false)
+    )
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("posledni-zakazka")
+    .setDescription("ADMIN: zobrazí poslední odjetou zakázku, kterou bot přečetl z TrucksBooku i TruckyApp.")
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
     .setName("addpoints")
@@ -1662,7 +1690,7 @@ async function runHistoryAnalysis(isFullReset = false) {
     saveProcessed(processed);
   }
 
-  let scanned = 0, rewarded = 0, duplicates = 0;
+  let scanned = 0, rewarded = 0, duplicates = 0, suspicious = 0;
 
   const allMessages = [];
   for (const chId of JOB_CHANNELS) {
@@ -1707,17 +1735,22 @@ async function runHistoryAnalysis(isFullReset = false) {
       const match = findMatchingRoute(job.rawOrigin, job.rawDest, ts, null);
       if (!match) continue;
 
+      if (job.km !== null && job.km < MIN_VALID_KM) {
+        suspicious++;
+        markJobProcessed(message.id, job.jobId, job.driver, job.rawOrigin, job.rawDest, ts);
+        continue;
+      }
+
       recordJobStats(job.driver, job.rawOrigin, job.rawDest, job.km);
       await tryAutoLinkTbToDiscord(job.driver);
       addTokens(job.driver, match.route.silver, match.route.gold);
-      await tryAssignGoldRoleForTb(job.driver);
 
       markJobProcessed(message.id, job.jobId, job.driver, job.rawOrigin, job.rawDest, ts);
       rewarded++;
     }
   }
 
-  return { scanned, rewarded, duplicates };
+  return { scanned, rewarded, duplicates, suspicious };
 }
 
 function buildUserStatusEmbed(discordId) {
@@ -1755,13 +1788,17 @@ function buildUserStatusEmbed(discordId) {
 }
 
 // ─────────────────────────────────────────────
-// INTERAKCE: Tlačítka (Obchod + Dárky) & Slash commandy
+// INTERAKCE: Rozbalovací obchod + Tlačítka (Mapy, Dárky) + Slash commandy
 // ─────────────────────────────────────────────
 client.on("interactionCreate", async interaction => {
-  // 1) TLAČÍTKA
-  if (interaction.isButton()) {
-    // a) Pingiho obchod – stav
-    if (interaction.customId === 'shop_balance') {
+  // 1) ROZBALOVACÍ MENU – PINGIHO OBCHOD
+  if (interaction.isStringSelectMenu() && interaction.customId === 'pingi_shop_select') {
+    const selected = interaction.values[0];
+
+    // Vizuální reset výběru v rozbalovacím menu, aby šlo nakupovat i opakovaně
+    interaction.message?.edit(buildPingiShopPayload()).catch(() => {});
+
+    if (selected === 'balance') {
       const embed = buildUserStatusEmbed(interaction.user.id);
       if (!embed) {
         return interaction.reply({ content: "🐧 **Pingi:** Ještě tě neznám! Propoj si nejdřív svůj nick pomocí `/link`.", ephemeral: true });
@@ -1769,49 +1806,87 @@ client.on("interactionCreate", async interaction => {
       return interaction.reply({ embeds: [embed], ephemeral: true });
     }
 
-    // b) Pingiho obchod – nákup
-    if (interaction.customId.startsWith('shop_buy_')) {
-      const itemId = interaction.customId.replace('shop_buy_', '');
-      const item = SHOP_ITEMS[itemId];
-      if (!item) return;
+    const item = SHOP_ITEMS[selected];
+    if (!item) return;
 
-      const primary = getPrimaryTbForDiscordUser(interaction.user.id);
-      if (!primary) return interaction.reply({ content: "🐧 **Pingi:** Nejdřív si propoj svůj účet přes `/link`, ať vím, komu to mám připsat!", ephemeral: true });
+    const primary = getPrimaryTbForDiscordUser(interaction.user.id);
+    if (!primary) {
+      return interaction.reply({ content: "🐧 **Pingi:** Nejdřív si propoj svůj účet přes `/link`, ať vím, komu to mám připsat!", ephemeral: true });
+    }
 
-      if (primary.entry.silver < item.price) {
-        return interaction.reply({ content: `🐧 **Pingi:** Promiň, ale na **${item.name}** ti chybí stříbrné! Stojí **${item.price} 🥈**, ty máš **${primary.entry.silver} 🥈**.`, ephemeral: true });
-      }
-
-      if (itemId === 'trucker_role') {
-        if (!XMAS_TRUCKER_ROLE_ID) return interaction.reply({ content: "🐧 **Pingi:** Roli **Vánoční Trucker 26** ještě admini nenastavili.", ephemeral: true });
-        try {
-          const member = await interaction.guild.members.fetch(interaction.user.id);
-          if (member.roles.cache.has(XMAS_TRUCKER_ROLE_ID)) {
-            return interaction.reply({ content: "🐧 **Pingi:** Roli **🎅 Vánoční Trucker 26** už přece máš!", ephemeral: true });
-          }
-          await member.roles.add(XMAS_TRUCKER_ROLE_ID, 'Zakoupeno v Pingiho obchodě za 50 stříbrných');
-          await sendAdminLog(`🎅 **Role zakoupena (Pingiho obchod):** ${interaction.user} (**${primary.tbName}**) si koupil roli **Vánoční Trucker 26** za 50 🥈.`);
-        } catch (err) {
-          await sendAdminLog(`⚠️ **Chyba při přidělování role Vánoční Trucker 26** pro ${interaction.user}: \`${err.message}\``);
-          return interaction.reply({ content: `❌ Nepodařilo se přidělit roli: ${err.message}`, ephemeral: true });
-        }
-      }
-
-      addTokens(primary.tbName, -item.price, 0);
-      if (itemId === 'zimni_pneu') {
-        primary.entry.boosts.winterTiresUntil = Math.max(primary.entry.boosts.winterTiresUntil, Date.now()) + 24 * 60 * 60 * 1000;
-      } else if (itemId === 'sane') primary.entry.boosts.lateSleigh += 1;
-      else if (itemId === 'ctyrlistek') primary.entry.boosts.clover += 1;
-      else if (itemId === 'talisman') primary.entry.boosts.talisman += 1;
-      saveTokens(tokens);
-
+    if (primary.entry.silver < item.price) {
       return interaction.reply({
-        content: `🐧 **Pingi:** Díky za nákup! **${item.name}** za **${item.price} 🥈** je teď v tvé kabině.\nZbývá ti: **${primary.entry.silver} 🥈**. Šťastnou cestu! 🚚❄️`,
+        content: `🐧 **Pingi:** Promiň, ale na **${item.name}** ti chybí stříbrné! Stojí **${item.price} 🥈**, ty máš **${primary.entry.silver} 🥈**.`,
         ephemeral: true
       });
     }
 
-    // c) Hledání dárků (miny – soukromý průběh, veřejný výsledek, násobiče 3× a 5×)
+    if (selected === 'trucker_role') {
+      if (!XMAS_TRUCKER_ROLE_ID) {
+        return interaction.reply({ content: "🐧 **Pingi:** Roli **Vánoční Trucker 26** ještě admini nenastavili.", ephemeral: true });
+      }
+      try {
+        const member = await interaction.guild.members.fetch(interaction.user.id);
+        if (member.roles.cache.has(XMAS_TRUCKER_ROLE_ID)) {
+          return interaction.reply({ content: "🐧 **Pingi:** Roli **🎅 Vánoční Trucker 26** už přece máš!", ephemeral: true });
+        }
+        await member.roles.add(XMAS_TRUCKER_ROLE_ID, 'Zakoupeno v Pingiho obchodě za 50 stříbrných');
+        await sendAdminLog(`🎅 **Role zakoupena (Pingiho obchod):** ${interaction.user} (**${primary.tbName}**) si koupil roli **Vánoční Trucker 26** za 50 🥈.`);
+      } catch (err) {
+        await sendAdminLog(`⚠️ **Chyba při přidělování role Vánoční Trucker 26** pro ${interaction.user}: \`${err.message}\``);
+        return interaction.reply({ content: `❌ Nepodařilo se přidělit roli: ${err.message}`, ephemeral: true });
+      }
+    }
+
+    addTokens(primary.tbName, -item.price, 0);
+    if (selected === 'zimni_pneu') {
+      primary.entry.boosts.winterTiresUntil = Math.max(primary.entry.boosts.winterTiresUntil, Date.now()) + 24 * 60 * 60 * 1000;
+    } else if (selected === 'sane') primary.entry.boosts.lateSleigh += 1;
+    else if (selected === 'ctyrlistek') primary.entry.boosts.clover += 1;
+    else if (selected === 'talisman') primary.entry.boosts.talisman += 1;
+    saveTokens(tokens);
+
+    return interaction.reply({
+      content: `🐧 **Pingi:** Díky za nákup! **${item.name}** za **${item.price} 🥈** je teď v tvé kabině.\nZbývá ti: **${primary.entry.silver} 🥈**. Šťastnou cestu! 🚚❄️`,
+      ephemeral: true
+    });
+  }
+
+  // 2) TLAČÍTKA (Mapy tras + Hledání dárků)
+  if (interaction.isButton()) {
+    // a) Zobrazení mapy denní trasy (soukromě jen pro hráče)
+    if (interaction.customId.startsWith('route_map_')) {
+      const day = Number(interaction.customId.replace('route_map_', ''));
+      const route = ROUTES.find(r => r.day === day);
+      if (!route) return interaction.reply({ content: '❌ Mapa pro tento den nebyla nalezena.', ephemeral: true });
+
+      const { start, end } = getWindow(route.day);
+      const now = Date.now();
+      const isExpired = now >= end;
+      const isUpcoming = now < start;
+
+      const statusNote = isExpired
+        ? `⚠️ **Tato trasa je již neaktivní** (ukončena) – za její odjetí už nezískáš žetony.\n\n`
+        : isUpcoming
+          ? `⏳ **Tato trasa ještě nezačala.**\n\n`
+          : `✅ **Trasa je aktuálně aktivní** *(lze jet v obou směrech)*!\n\n`;
+
+      const rewardParts = [];
+      if (route.gold > 0) rewardParts.push(`🥇 ${route.gold}`);
+      if (route.silver > 0) rewardParts.push(`🥈 ${route.silver}`);
+
+      return interaction.reply({
+        embeds: [{
+          title: `🗺️ Mapa trasy – Den #${route.day} (${route.from} ↔ ${route.to})`,
+          description: `${statusNote}**Orientační délka:** ${route.distance} | **Odměna:** ${rewardParts.join(' + ')}`,
+          image: { url: route.mapUrl },
+          color: isExpired ? 0x555555 : BRAND_COLOR
+        }],
+        ephemeral: true
+      });
+    }
+
+    // b) Hledání dárků (miny – soukromý průběh, veřejný výsledek, násobiče 3× a 5×)
     if (interaction.customId.startsWith('gift_click_') || interaction.customId.startsWith('gift_cashout_')) {
       const parts = interaction.customId.split('_');
       const action = parts[1];
@@ -1867,7 +1942,7 @@ client.on("interactionCreate", async interaction => {
     return;
   }
 
-  // 2) SLASH COMMANDY
+  // 3) SLASH COMMANDY
   if (!interaction.isChatInputCommand()) return;
 
   if (interaction.commandName === "setup") {
@@ -1875,7 +1950,7 @@ client.on("interactionCreate", async interaction => {
     saveConfig(config);
     await sendAdminLog(`⚙️ **SETUP:** ${interaction.user} nastavil adventní kanál na <#${interaction.channel.id}>.`);
     return interaction.reply({
-      content: "📌 Kanál pro adventní kalendář 2026 byl uložen.\nBot bude od 6.12. do 31.12. publikovat okénka každý den v 18:00.",
+      content: "📌 Kanál pro adventní kalendář 2026 byl uložen.\nBot bude od 7.12. do 31.12. publikovat okénka každý den v 18:00.",
       ephemeral: true
     });
   }
@@ -1897,7 +1972,6 @@ client.on("interactionCreate", async interaction => {
     }
 
     addTokens(primary.tbName, -costSilver, goldWanted);
-    await tryAssignGoldRoleForTb(primary.tbName);
 
     return interaction.reply({
       content: `💱 **Směna proběhla úspěšně!**\n${interaction.user} směnil **${costSilver} 🥈** za **${goldWanted} 🥇**.\nNový stav: 🥇 **${primary.entry.gold}** | 🥈 **${primary.entry.silver}**`
@@ -1958,7 +2032,6 @@ client.on("interactionCreate", async interaction => {
       cloverMsg = "\n*(🍀 Použit Čtyřlístek štěstí — dvojnásobná šance na DLC a zlaté!)*";
     }
 
-    // Soukromé točení GIFu (vidí jen hráč)
     await interaction.reply({
       embeds: [{
         title: "🎡 Vánoční kolo štěstí se točí...",
@@ -2011,19 +2084,16 @@ client.on("interactionCreate", async interaction => {
       awardPaintJob();
     } else if (roll < (c += 0.5 * luckMult)) {
       addTokens(primary.tbName, 0, 10);
-      await tryAssignGoldRoleForTb(primary.tbName);
       resultText = `🥇 **EXTRÉMNÍ ŠTĚSTÍ! Vyhrál jsi 10 zlatých žetonů!**`;
       resultColor = 0xFFD700;
       resultImage = WHEEL_RESULT_IMAGES.gold_10;
     } else if (roll < (c += 1.5 * luckMult)) {
       addTokens(primary.tbName, 0, 5);
-      await tryAssignGoldRoleForTb(primary.tbName);
       resultText = `🥇 **PARÁDA! Vyhrál jsi 5 zlatých žetonů!**`;
       resultColor = 0xFFD700;
       resultImage = WHEEL_RESULT_IMAGES.gold_5;
     } else if (roll < (c += 6.0 * luckMult)) {
       addTokens(primary.tbName, 0, 1);
-      await tryAssignGoldRoleForTb(primary.tbName);
       resultText = `🥇 **Pěkně! Vyhrál jsi 1 zlatý žeton!**`;
       resultColor = 0xFFD700;
       resultImage = WHEEL_RESULT_IMAGES.gold_1;
@@ -2097,7 +2167,6 @@ client.on("interactionCreate", async interaction => {
     let giftText = "";
     if (Math.random() < 0.20) {
       addTokens(receiver.tbName, 0, 1);
-      await tryAssignGoldRoleForTb(receiver.tbName);
       giftText = `**1 🥇 zlatý žeton**`;
     } else {
       const silverGift = Math.floor(Math.random() * 16) + 10;
@@ -2112,7 +2181,12 @@ client.on("interactionCreate", async interaction => {
     const day = interaction.options.getInteger("den");
     const route = ROUTES.find(r => r.day === day);
     if (!route) return interaction.reply({ content: `❌ Nemám data pro den ${day}.`, ephemeral: true });
-    return interaction.reply({ content: `🧪 Náhled dne ${day}:`, embeds: [buildEmbed(route, "ACTIVE")], components: buildButton(route), ephemeral: true });
+    return interaction.reply({
+      content: `🧪 Náhled dne ${day}:`,
+      embeds: [buildEmbed(route, "ACTIVE")],
+      components: buildRouteButton(route, "ACTIVE"),
+      ephemeral: true
+    });
   }
 
   if (interaction.commandName === "leaderboard") {
@@ -2167,7 +2241,6 @@ client.on("interactionCreate", async interaction => {
     }
     entry.discordId = interaction.user.id;
     saveTokens(tokens);
-    await tryAssignGoldRoleForTb(entry.tbName);
     return interaction.reply({ content: `✅ Propojil jsem tvůj Discord účet s nickem **${entry.tbName}**.`, ephemeral: true });
   }
 
@@ -2177,7 +2250,6 @@ client.on("interactionCreate", async interaction => {
     const entry = ensureTbEntry(tbNick);
     entry.discordId = user.id;
     saveTokens(tokens);
-    await tryAssignGoldRoleForTb(entry.tbName);
     await sendAdminLog(`🔗 **ADMIN-LINK:** ${interaction.user} propojil ${user} s nickem **${entry.tbName}**.`);
     return interaction.reply({ content: `✅ Propojil jsem ${user} s nickem **${entry.tbName}**.` });
   }
@@ -2201,7 +2273,7 @@ client.on("interactionCreate", async interaction => {
     const msg = await interaction.reply({
       content: '@everyone',
       embeds: [buildEmbed(route, "ACTIVE")],
-      components: buildButton(route),
+      components: buildRouteButton(route, "ACTIVE"),
       allowedMentions: { parse: ['everyone'] },
       fetchReply: true
     });
@@ -2219,13 +2291,13 @@ client.on("interactionCreate", async interaction => {
       ephemeral: true
     });
     try {
-      const { scanned, rewarded, duplicates } = await runHistoryAnalysis(isFull);
+      const { scanned, rewarded, duplicates, suspicious } = await runHistoryAnalysis(isFull);
       await updateLiveLeaderboard();
       await sendAdminLog(
-        `📊 **${isFull ? 'FULLANALYZE (RESET)' : 'ANALYZOVAT'}:** Spustil ${interaction.user} — prohlédnuto **${scanned}** zpráv, přiděleno **${rewarded}** odměn, ignorováno **${duplicates}** duplikátů.`
+        `📊 **${isFull ? 'FULLANALYZE (RESET)' : 'ANALYZOVAT'}:** Spustil ${interaction.user} — prohlédnuto **${scanned}** zpráv, přiděleno **${rewarded}** odměn, duplikátů **${duplicates}**, zamítnuto (< ${MIN_VALID_KM} km) **${suspicious}**.`
       );
       await interaction.followUp({
-        content: `✅ Hotovo.\nProhlédnuto zpráv: **${scanned}**\nPřiděleno odměn: **${rewarded}**\nIgnorováno duplikátů: **${duplicates}**`,
+        content: `✅ Hotovo.\nProhlédnuto zpráv: **${scanned}**\nPřiděleno odměn: **${rewarded}**\nIgnorováno duplikátů: **${duplicates}**\nZamítnuto (< ${MIN_VALID_KM} km): **${suspicious}**`,
         ephemeral: true
       });
     } catch (err) {
@@ -2240,6 +2312,278 @@ client.on("interactionCreate", async interaction => {
     const file = new AttachmentBuilder(Buffer.from(JSON.stringify(tokens, null, 2), 'utf8'), { name: `tokens-2026-${Date.now()}.json` });
     await sendAdminLog(`📤 **ADMIN-DUMP:** ${interaction.user} vyexportoval zálohu \`tokens.json\`.`);
     return interaction.reply({ content: "📤 Záloha tokens.json:", files: [file], ephemeral: true });
+  }
+
+  // ADMIN: Kontrola poslední přečtené zakázky v TrucksBook i TruckyApp
+  if (interaction.commandName === "posledni-zakazka") {
+    await interaction.deferReply({ ephemeral: true });
+
+    const sources = [
+      { label: "📘 TrucksBook", id: CH_JOBS_1 },
+      { label: "🚛 TruckyApp", id: CH_JOBS_2 }
+    ];
+
+    const fields = [];
+    for (const src of sources) {
+      if (!src.id) {
+        fields.push({ name: src.label, value: "⚠️ Kanál není nastaven." });
+        continue;
+      }
+
+      const ch = await client.channels.fetch(src.id).catch(() => null);
+      if (!ch || !ch.isTextBased()) {
+        fields.push({ name: src.label, value: `❌ Kanál \`${src.id}\` nenalezen nebo k němu bot nemá přístup.` });
+        continue;
+      }
+
+      const msgs = await ch.messages.fetch({ limit: 25 }).catch(() => null);
+      if (!msgs || msgs.size === 0) {
+        fields.push({ name: `${src.label} (<#${src.id}>)`, value: "⚠️ V kanálu nejsou žádné zprávy (nebo chybí právo číst historii)." });
+        continue;
+      }
+
+      let foundParsed = null;
+      let fallbackEmbedMsg = null;
+
+      for (const msg of msgs.values()) {
+        if (!msg.embeds?.length) continue;
+        if (!fallbackEmbedMsg) fallbackEmbedMsg = msg;
+        for (const emb of msg.embeds) {
+          const parsed = extractJobDataFromEmbed(emb);
+          if (parsed) {
+            foundParsed = { msg, job: parsed };
+            break;
+          }
+        }
+        if (foundParsed) break;
+      }
+
+      if (foundParsed) {
+        const { msg, job } = foundParsed;
+        const tsUnix = Math.floor((msg.createdTimestamp || Date.now()) / 1000);
+        const origNorm = normalizeCityName(job.rawOrigin);
+        const destNorm = normalizeCityName(job.rawDest);
+        const kmStatus = job.km === null
+          ? "⚠️ neuvedeno"
+          : job.km < MIN_VALID_KM
+            ? `🚫 **${job.km} km** *(pod limitem ${MIN_VALID_KM} km!)*`
+            : `✅ **${job.km} km**`;
+
+        fields.push({
+          name: `${src.label} – ✅ Úspěšně přečteno`,
+          value:
+            `👤 **Řidič:** ${job.driver}\n` +
+            `🚩 **Odkud:** ${job.rawOrigin} *(norm: \`${origNorm}\`)*\n` +
+            `🏁 **Kam:** ${job.rawDest} *(norm: \`${destNorm}\`)*\n` +
+            `📏 **Vzdálenost:** ${kmStatus}\n` +
+            `🆔 **Job ID:** ${job.jobId || '_neuvedeno_'}\n` +
+            `🕒 **Čas:** <t:${tsUnix}:R> | [Přejít na zprávu](${msg.url})`
+        });
+      } else if (fallbackEmbedMsg) {
+        const emb = fallbackEmbedMsg.embeds[0];
+        const fieldNames = emb.fields?.map(f => f.name).join(', ') || 'žádná pole';
+        fields.push({
+          name: `${src.label} – ⚠️ Embed nalezen, ale nepodařilo se ho přečíst`,
+          value:
+            `Bot zprávy vidí, ale nerozpoznal formát posledního embedu:\n` +
+            `• **Autor:** \`${emb.author?.name || '—'}\`\n` +
+            `• **Titulek:** \`${emb.title || '—'}\`\n` +
+            `• **Názvy polí:** \`${fieldNames}\`\n` +
+            `🔗 [Odkaz na zprávu](${fallbackEmbedMsg.url})`
+        });
+      } else {
+        fields.push({
+          name: `${src.label} – ⚠️ Žádný embed`,
+          value: `V posledních 25 zprávách v <#${src.id}> nebyl žádný embed zakázky.`
+        });
+      }
+    }
+
+    return interaction.editReply({
+      embeds: [{
+        title: "🔍 Kontrola čtení poslední zakázky (TB & TruckyApp)",
+        description: "Přehled posledních reálných zakázek, které bot právě vidí v kanálech:",
+        fields,
+        color: BRAND_COLOR,
+        footer: { text: `Zkontrolováno • ${new Date().toLocaleString('cs-CZ')}` }
+      }]
+    });
+  }
+
+  // ADMIN: Celková diagnostika komponent
+  if (interaction.commandName === "admin-test") {
+    const showVisuals = interaction.options.getBoolean("vizualni_ukazky") ?? true;
+    await interaction.deferReply({ ephemeral: true });
+
+    const results = [];
+    const guild = interaction.guild;
+    const botMember = await guild.members.fetchMe();
+
+    const channelsToCheck = [
+      { label: "TrucksBook zakázky", id: CH_JOBS_1, needSend: false },
+      { label: "TruckyApp zakázky", id: CH_JOBS_2, needSend: false },
+      { label: "Denní trasy", id: config.channelId, needSend: true },
+      { label: "TOP 25 žebříček", id: LIVE_LEADERBOARD_CHANNEL_ID, needSend: true },
+      { label: "Pingiho obchod", id: SHOP_CHANNEL_ID, needSend: true },
+      { label: "Admin log", id: ADMIN_LOG_CHANNEL_ID, needSend: true },
+      { label: "Ticket kanál", id: TICKET_CHANNEL_ID, needSend: false },
+      { label: "Event log (hlášky)", id: EVENT_LOG_CHANNEL_ID, needSend: true, optional: true },
+      { label: "Pingiho otázky", id: PINGI_QUIZ_CHANNEL_ID, needSend: true, optional: true }
+    ];
+
+    const chLines = [];
+    for (const c of channelsToCheck) {
+      if (!c.id) {
+        chLines.push(`${c.optional ? '⚠️' : '❌'} **${c.label}:** není nastaveno v .env`);
+        continue;
+      }
+      const ch = await client.channels.fetch(c.id).catch(() => null);
+      if (!ch || !ch.isTextBased()) {
+        chLines.push(`❌ **${c.label}** (\`${c.id}\`): kanál nenalezen`);
+        continue;
+      }
+      const perms = ch.permissionsFor(botMember);
+      const canView = perms?.has(PermissionFlagsBits.ViewChannel);
+      const canSend = !c.needSend || (perms?.has(PermissionFlagsBits.SendMessages) && perms?.has(PermissionFlagsBits.EmbedLinks));
+      if (canView && canSend) {
+        chLines.push(`✅ **${c.label}:** <#${c.id}>`);
+      } else {
+        chLines.push(`❌ **${c.label}:** <#${c.id}> (chybí práva číst/psát/embedy!)`);
+      }
+    }
+    results.push(`**📡 Kanály a práva:**\n${chLines.join('\n')}`);
+
+    const roleLines = [];
+    for (const rInfo of [
+      { label: "Admin ping role", id: ADMIN_ROLE_ID, needAssign: false },
+      { label: "Vánoční Trucker 26", id: XMAS_TRUCKER_ROLE_ID, needAssign: true }
+    ]) {
+      if (!rInfo.id) {
+        roleLines.push(`⚠️ **${rInfo.label}:** není nastaveno v .env`);
+        continue;
+      }
+      const role = await guild.roles.fetch(rInfo.id).catch(() => null);
+      if (!role) {
+        roleLines.push(`❌ **${rInfo.label}** (\`${rInfo.id}\`): role neexistuje`);
+      } else if (rInfo.needAssign && botMember.roles.highest.comparePositionTo(role) <= 0) {
+        roleLines.push(`❌ **${rInfo.label}:** <@&${rInfo.id}> (role bota je NÍŽE – nelze přidělit!)`);
+      } else {
+        roleLines.push(`✅ **${rInfo.label}:** <@&${rInfo.id}>`);
+      }
+    }
+    results.push(`**🎭 Role a oprávnění:**\n${roleLines.join('\n')}`);
+
+    const testRoute = ROUTES[0];
+    const testWindow = getWindow(testRoute.day);
+    const midTs = testWindow.start + 60 * 60 * 1000;
+
+    const fakeTbEmbed = {
+      author: { name: "TestDriver" },
+      fields: [
+        { name: "Odkud", value: `🇦🇹 ${testRoute.from}` },
+        { name: "Kam", value: `🇸🇰 ${testRoute.to}` },
+        { name: "Uznaná vzdálenost", value: "360 km" }
+      ]
+    };
+    const fakeTruckyReverseEmbed = {
+      title: "TestDriver #999999",
+      description: `From\n${testRoute.to}\nTo\n${testRoute.from}\nDriven Distance: 355 km`,
+      fields: []
+    };
+    const fakeCheatEmbed = {
+      author: { name: "Cheater" },
+      fields: [
+        { name: "Odkud", value: testRoute.from },
+        { name: "Kam", value: testRoute.to },
+        { name: "Distance", value: "42 km" }
+      ]
+    };
+
+    const jobTb = extractJobDataFromEmbed(fakeTbEmbed);
+    const matchTb = jobTb && findMatchingRoute(jobTb.rawOrigin, jobTb.rawDest, midTs, null);
+    const jobTr = extractJobDataFromEmbed(fakeTruckyReverseEmbed);
+    const matchTr = jobTr && findMatchingRoute(jobTr.rawOrigin, jobTr.rawDest, midTs, null);
+    const jobCh = extractJobDataFromEmbed(fakeCheatEmbed);
+    const cheatBlocked = jobCh && jobCh.km !== null && jobCh.km < MIN_VALID_KM;
+
+    const quizOk = isQuizAnswerCorrect("vanilkový rohlíček", ["vanilkové rohlíčky"]) &&
+                   isQuizAnswerCorrect("rohlicek", ["rohlíčky"]);
+    const routesComplete = ROUTES.length === 24 && ROUTES.every(r => r.activeImage && r.expiredImage && r.mapUrl);
+
+    const logicLines = [
+      `${matchTb ? '✅' : '❌'} Čtení TrucksBook embedu (${testRoute.from} → ${testRoute.to})`,
+      `${matchTr ? '✅' : '❌'} Čtení TruckyApp + zpětný směr (${testRoute.to} → ${testRoute.from})`,
+      `${cheatBlocked ? '✅' : '❌'} Anti-cheat blokace (< ${MIN_VALID_KM} km)`,
+      `${routesComplete ? '✅' : '❌'} Databáze tras: **${ROUTES.length}/24** (všechny obrázky a mapy OK)`,
+      `${quizOk ? '✅' : '❌'} Pingiho kvíz: **${CHRISTMAS_QUESTIONS.length}** otázek, **${ANAGRAM_CITIES.length}** měst, skloňování OK`
+    ];
+    results.push(`**⚙️ Logika a simulace:**\n${logicLines.join('\n')}`);
+
+    const liveLines = [];
+    try {
+      saveConfig(config);
+      saveTokens(tokens);
+      saveProcessed(processed);
+      liveLines.push(`✅ Zápis databází (\`calendar.json\`, \`tokens.json\`, \`processed.json\`)`);
+    } catch (e) {
+      liveLines.push(`❌ Chyba zápisu na disk: \`${e.message}\``);
+    }
+
+    try {
+      await ensureShopMessage();
+      liveLines.push(`✅ Pingiho obchod (rozbalovací) problikán a aktualizován`);
+    } catch (e) {
+      liveLines.push(`❌ Pingiho obchod selhal: \`${e.message}\``);
+    }
+
+    try {
+      await updateLiveLeaderboard();
+      liveLines.push(`✅ TOP 25 žebříček problikán a aktualizován`);
+    } catch (e) {
+      liveLines.push(`❌ TOP 25 selhal: \`${e.message}\``);
+    }
+
+    await sendAdminLog(`🧪 **ADMIN-TEST:** ${interaction.user} spustil celkovou diagnostiku komponent – zápis do Admin logu funguje!`);
+    liveLines.push(`✅ Testovací hláška odeslána do Admin logu`);
+
+    const mapLeft = Math.max(0, WHEEL_LIMITS.map_dlc - config.wheelWon.map_dlc);
+    const tuningLeft = Math.max(0, WHEEL_LIMITS.tuning_dlc - config.wheelWon.tuning_dlc);
+    liveLines.push(`🎡 Fond kola: 🗺️ Mapové **${mapLeft}/${WHEEL_LIMITS.map_dlc}** | 🔧 Tuning **${tuningLeft}/${WHEEL_LIMITS.tuning_dlc}** | 🎨 Paint Joby rozdáno: **${config.wheelWon.paint_dlc}**`);
+
+    results.push(`**🔄 Živé problikání:**\n${liveLines.join('\n')}`);
+
+    await interaction.editReply({
+      embeds: [{
+        title: "🧪 Celková diagnostika bota – Advent 2026",
+        description: results.join('\n\n'),
+        color: BRAND_COLOR,
+        footer: { text: `Test dokončen • ${new Date().toLocaleString('cs-CZ')}` }
+      }]
+    });
+
+    if (showVisuals) {
+      await interaction.followUp({
+        content: "🖼️ **Vizuální test 1/3 – Aktivní trasa #1** *(zkus kliknout na tlačítko mapy)*:",
+        embeds: [buildEmbed(testRoute, "ACTIVE")],
+        components: buildRouteButton(testRoute, "ACTIVE"),
+        ephemeral: true
+      });
+      await interaction.followUp({
+        content: "🖼️ **Vizuální test 2/3 – Ukončená trasa #1** *(neaktivní tlačítko)*:",
+        embeds: [buildEmbed(testRoute, "EXPIRED")],
+        components: buildRouteButton(testRoute, "EXPIRED"),
+        ephemeral: true
+      });
+      await interaction.followUp({
+        content: "🖼️ **Vizuální test 3/3 – Finální banner 31.12. & GIF kola štěstí**:",
+        embeds: [
+          { title: "🏁 Test finálního banneru", image: { url: EVENT_FINISH_IMAGE }, color: BRAND_COLOR },
+          { title: "🎡 Test GIFu kola štěstí", image: { url: WHEEL_SPIN_GIF }, color: BRAND_COLOR }
+        ],
+        ephemeral: true
+      });
+    }
+    return;
   }
 
   if (interaction.commandName === "addpoints") {
@@ -2263,7 +2607,6 @@ client.on("interactionCreate", async interaction => {
     }
 
     addTokens(tbNameToUse, addSilver, addGold);
-    await tryAssignGoldRoleForTb(tbNameToUse);
     await updateLiveLeaderboard();
 
     const goldStr = `${addGold >= 0 ? '+' : ''}${addGold}`;
@@ -2277,10 +2620,10 @@ client.on("interactionCreate", async interaction => {
 });
 
 // ─────────────────────────────────────────────
-// LIVE LISTENER – Pingiho otázky + TrucksBook + TruckyApp
+// LIVE LISTENER – Pingiho otázky + TrucksBook + TruckyApp + Anti-cheat
 // ─────────────────────────────────────────────
 client.on('messageCreate', async (message) => {
-  // 1) Kontrola odpovědi na aktivní Pingiho otázku / přesmyčku (chytré české tvary + překlepy)
+  // 1) Kontrola odpovědi na aktivní Pingiho otázku / přesmyčku
   if (activePingiQuiz && !message.author.bot && message.channel.id === activePingiQuiz.channelId) {
     if (Date.now() > activePingiQuiz.expiresAt) {
       activePingiQuiz = null;
@@ -2326,13 +2669,29 @@ client.on('messageCreate', async (message) => {
     if (!match) continue;
 
     markJobProcessed(message.id, job.jobId, entry.tbName, job.rawOrigin, job.rawDest, ts);
-
     await tryAutoLinkTbToDiscord(entry.tbName);
+
+    const uTag = entry.discordId ? `<@${entry.discordId}>` : `**${entry.tbName}**`;
+
+    // ANTI-CHEAT: Podezřele krátká zakázka (pod 100 km = možná teleportace)
+    if (job.km !== null && job.km < MIN_VALID_KM) {
+      const adminPing = ADMIN_ROLE_ID ? `<@&${ADMIN_ROLE_ID}>` : "**@Admin**";
+      await sendEventLog(
+        `🚫 **Zakázka neuznána!** ${uTag}, tvá zakázka **${job.rawOrigin} → ${job.rawDest}** měla uznanou vzdálenost jen **${job.km} km** (limit je minimálně ${MIN_VALID_KM} km). Z důvodu podezření na teleportaci nebyla zakázka započítána.`
+      );
+      await sendAdminLog(
+        `🚨 **ANTI-CHEAT – PODEZŘENÍ Z PODVÁDĚNÍ / TELEPORTACE!** ${adminPing}\n` +
+        `👤 Řidič: ${uTag} (nick: **${entry.tbName}**)\n` +
+        `🗺️ Trasa: **${job.rawOrigin} → ${job.rawDest}** (Den #${match.route.day})\n` +
+        `📏 Uznaná vzdálenost: **${job.km} km** (očekáváno ~${match.route.distance})\n` +
+        `🔗 Zpráva: ${message.url}`
+      );
+      continue;
+    }
 
     if (match.usedLateSleigh) {
       entry.boosts.lateSleigh -= 1;
       saveTokens(tokens);
-      const uTag = entry.discordId ? `<@${entry.discordId}>` : `**${entry.tbName}**`;
       await sendEventLog(`⏰ **Sáně na poslední chvíli!** ${uTag} využil prodloužené okno (+2h) a zakázka byla uznána!`);
     }
 
@@ -2346,7 +2705,6 @@ client.on('messageCreate', async (message) => {
     if (entry.boosts.winterTiresUntil > ts && silverToAdd > 0) silverToAdd *= 2;
 
     addTokens(entry.tbName, silverToAdd, goldToAdd);
-    await tryAssignGoldRoleForTb(entry.tbName);
 
     const routeKey = buildRouteKey(job.rawOrigin, job.rawDest);
     await checkConvoyBonus(entry.tbName, routeKey, ts);
@@ -2356,12 +2714,51 @@ client.on('messageCreate', async (message) => {
 });
 
 // ─────────────────────────────────────────────
-// Advent – autoUpdate (každý den v 18:00 CET)
+// Advent – autoUpdate (každý den v 18:00 CET + finální zakončení 31.12. 18:00)
 // ─────────────────────────────────────────────
 async function autoUpdate() {
   if (!config.channelId) return;
   const channel = await client.channels.fetch(config.channelId);
-  const todaysDay = getTodaysDay(Date.now());
+  const now = Date.now();
+
+  if (now >= EVENT_END && !config.eventFinishedAnnounced) {
+    if (config.messages[24]) {
+      try {
+        const lastMsg = await channel.messages.fetch(config.messages[24]);
+        const lastRoute = ROUTES.find(r => r.day === 24);
+        if (lastRoute) {
+          await lastMsg.edit({
+            embeds: [buildEmbed(lastRoute, "EXPIRED")],
+            components: buildRouteButton(lastRoute, "EXPIRED")
+          });
+        }
+      } catch (e) {
+        console.warn("Nemohl jsem aktualizovat 24. den při ukončení:", e.message);
+      }
+    }
+
+    await channel.send({
+      content: '@everyone',
+      embeds: [{
+        title: '🏁 Vánoční Event 2026 je u konce!',
+        description:
+          `Děkujeme všem řidičům za obrovskou účast v letošním vánočním eventu! 🎄🚚\n\n` +
+          `🎉 **Vyhlášení a finální losování proběhne po dnešním konvoji!**\n` +
+          `Šťastný nový rok přeje celý tým **Luky Transport**! 🎆`,
+        image: { url: EVENT_FINISH_IMAGE },
+        color: BRAND_COLOR
+      }],
+      allowedMentions: { parse: ['everyone'] }
+    });
+
+    config.eventFinishedAnnounced = true;
+    saveConfig(config);
+    console.log('🏁 Zveřejněno finální zakončení eventu.');
+    await sendAdminLog('🏁 **Auto-finish:** Event oficiálně ukončen (31.12. 18:00), odeslán finální banner do kanálu s trasami.');
+    return;
+  }
+
+  const todaysDay = getTodaysDay(now);
   if (!todaysDay || config.lastPublishedDay === todaysDay) return;
 
   const route = ROUTES.find(r => r.day === todaysDay);
@@ -2370,7 +2767,7 @@ async function autoUpdate() {
   const msg = await channel.send({
     content: '@everyone',
     embeds: [buildEmbed(route, "ACTIVE")],
-    components: buildButton(route),
+    components: buildRouteButton(route, "ACTIVE"),
     allowedMentions: { parse: ['everyone'] }
   });
 
@@ -2381,7 +2778,12 @@ async function autoUpdate() {
     try {
       const oldMsg = await channel.messages.fetch(config.messages[yesterday]);
       const expiredRoute = ROUTES.find(r => r.day === yesterday);
-      if (expiredRoute) await oldMsg.edit({ embeds: [buildEmbed(expiredRoute, "EXPIRED")], components: [] });
+      if (expiredRoute) {
+        await oldMsg.edit({
+          embeds: [buildEmbed(expiredRoute, "EXPIRED")],
+          components: buildRouteButton(expiredRoute, "EXPIRED")
+        });
+      }
     } catch (e) {
       console.warn("Nemohl jsem aktualizovat včerejší den:", e.message);
     }
@@ -2390,7 +2792,7 @@ async function autoUpdate() {
   config.lastPublishedDay = todaysDay;
   saveConfig(config);
   console.log(`🔔 Publikován den ${todaysDay}.`);
-  await sendAdminLog(`🎄 **Auto-publish:** Zveřejněn Den #${todaysDay} (${route.from} → ${route.to}).`);
+  await sendAdminLog(`🎄 **Auto-publish:** Zveřejněn Den #${todaysDay} (${route.from} ↔ ${route.to}).`);
 }
 
 // ─────────────────────────────────────────────
@@ -2466,7 +2868,6 @@ client.once("ready", async () => {
   updateLiveLeaderboard().catch(console.error);
   setInterval(() => updateLiveLeaderboard().catch(console.error), 3 * 60 * 1000);
 
-  // Pingiho otázky každých 30 minut (pokud je nastaven PINGI_QUIZ_CHANNEL_ID)
   if (PINGI_QUIZ_CHANNEL_ID) {
     setInterval(() => launchPingiQuiz().catch(console.error), 30 * 60 * 1000);
   }
