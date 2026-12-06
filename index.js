@@ -124,7 +124,7 @@ async function resolveCustomEmojis() {
 // ─────────────────────────────────────────────
 // KOLO ŠTĚSTÍ – GIF, LIMITY FONDU & OBRÁZKY VÝHER
 // ─────────────────────────────────────────────
-const WHEEL_SPIN_GIF = 'https://cdn.jumpshare.com/preview/Bv6H_K-t6zPDn_ZIdFASczsskUn1TOVbAb17FDD4f3uZcgGqVIXyNhQUyjBt1uepRqqrWlBGJRROiicykbA-wJU9x-rDa7eNpOdGof-eC0U-kPHS19H4h3unf';
+const WHEEL_SPIN_GIF = 'https://i.imgur.com/6l3Wlhj.gif';
 const WHEEL_SPIN_DURATION_MS = 3500;
 
 const WHEEL_LIMITS = {
