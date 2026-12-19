@@ -4144,23 +4144,45 @@ client.once("ready", async () => {
   updateLiveLeaderboard().catch(console.error);
   setInterval(() => updateLiveLeaderboard().catch(console.error), 3 * 60 * 1000);
 
+  // Pingiho kvíz: pevně v celou a v půl (xx:00 a xx:30), nezávisle na tom, kdy se bot restartoval
   if (PINGI_QUIZ_CHANNEL_ID) {
-    setInterval(() => launchPingiQuiz(null, false).catch(console.error), 30 * 60 * 1000);
+    const HALF_HOUR_MS = 30 * 60 * 1000;
+    const scheduleNextPingiQuiz = () => {
+      const now = Date.now();
+      const next = Math.ceil((now + 1000) / HALF_HOUR_MS) * HALF_HOUR_MS;
+      setTimeout(() => {
+        launchPingiQuiz(null, false).catch(console.error);
+        scheduleNextPingiQuiz();
+      }, next - now);
+    };
+    scheduleNextPingiQuiz();
   }
 
-  setInterval(async () => {
+  let autoAnalysisRunning = false;
+  const runAutoAnalysis = async (label) => {
+    if (autoAnalysisRunning) return;
+    autoAnalysisRunning = true;
     try {
       const analysis = await runHistoryAnalysis(false);
       const { scanned, rewarded } = analysis;
+      console.log(`[AUTO-ANALYZE:${label}] Prohlédnuto ${scanned}, nových odměn: ${rewarded}.`);
       if (rewarded > 0) {
-        console.log(`[AUTO-ANALYZE] Prohlédnuto ${scanned}, nových odměn: ${rewarded}.`);
         await updateLiveLeaderboard();
-        await sendBackfillReport('Automatické zpětné doplnění zakázek', analysis);
+        await sendBackfillReport(
+          label === 'start' ? 'Zpětné doplnění zakázek po restartu bota' : 'Automatické zpětné doplnění zakázek',
+          analysis
+        );
       }
     } catch (err) {
       console.error('[AUTO-ANALYZE] Chyba:', err);
+    } finally {
+      autoAnalysisRunning = false;
     }
-  }, 10 * 60 * 1000);
+  };
+
+  // Hned po startu (po případné obnově zálohy) dohledej zakázky, které bot nemá zapsané
+  setTimeout(() => runAutoAnalysis('start'), 20 * 1000);
+  setInterval(() => runAutoAnalysis('interval'), 10 * 60 * 1000);
 });
 
 registerCommands();
