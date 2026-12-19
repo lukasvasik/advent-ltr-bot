@@ -1578,6 +1578,7 @@ async function checkHappyHourAnnouncements() {
 
 async function runPeriodicBackupIfDue() {
   if (!BACKUP_CHANNEL_ID) return;
+  if (backupsPaused) return; // po selhané automatické obnově nechceme přepsat dobrou zálohu prázdnými daty
   const now = Date.now();
   if (now - (config.lastBackupAt || 0) < BACKUP_INTERVAL_MS) return;
 
@@ -1602,6 +1603,236 @@ async function runPeriodicBackupIfDue() {
   } catch (err) {
     console.warn('Chyba při 10min záloze:', err.message);
   }
+}
+
+// ─────────────────────────────────────────────
+// OBNOVA ZÁLOHY (automaticky z kanálu záloh + ručně přes /admin-restore)
+// ─────────────────────────────────────────────
+const AUTO_RESTORE_ENABLED = (process.env.AUTO_RESTORE_BACKUP || 'true').toLowerCase() !== 'false';
+const FORCE_RESTORE_ON_START = (process.env.FORCE_RESTORE_ON_START || 'false').toLowerCase() === 'true';
+const BACKUP_SCAN_PAGES = 5; // 5 × 100 zpráv zpětně
+let backupsPaused = false;
+
+function isPlainObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v);
+}
+
+// Pozná, jaký soubor to je (podle obsahu, a když to nejde, podle názvu)
+function detectBackupKind(obj, fileName = '') {
+  const n = String(fileName).toLowerCase();
+  if (isPlainObject(obj)) {
+    if ('channelId' in obj || 'lastPublishedDay' in obj || 'happyHours' in obj || 'shopMessageId' in obj) return 'calendar';
+    if ('jobIds' in obj || 'recentDeliveries' in obj) return 'processed';
+    const vals = Object.values(obj);
+    if (vals.length > 0 && vals.every(v => isPlainObject(v) && ('silver' in v || 'gold' in v || 'tbName' in v))) return 'tokens';
+    if (isPlainObject(obj.messages)) {
+      const mv = Object.values(obj.messages);
+      if (mv.length > 0 && mv.every(v => typeof v === 'boolean')) return 'processed';
+    }
+    if (vals.length > 0 && vals.every(v => typeof v === 'boolean')) return 'processed'; // starý formát processed.json
+  }
+  if (n.includes('tokens')) return 'tokens';
+  if (n.includes('calendar')) return 'calendar';
+  if (n.includes('processed')) return 'processed';
+  return null;
+}
+
+function validateBackupPart(kind, data) {
+  if (!isPlainObject(data)) return `${kind}: soubor není JSON objekt`;
+  if (kind === 'tokens') {
+    for (const [key, v] of Object.entries(data)) {
+      if (!isPlainObject(v)) return `tokens: záznam "${key}" nemá správný formát`;
+    }
+  }
+  return null;
+}
+
+function applyConfigDefaults(cfg) {
+  if (!cfg.channelId) cfg.channelId = DEFAULT_ROUTES_CHANNEL_ID;
+  if (!isPlainObject(cfg.messages)) cfg.messages = {};
+  if (cfg.lastPublishedDay == null) cfg.lastPublishedDay = 0;
+  if (cfg.liveLeaderboardMessageId === undefined) cfg.liveLeaderboardMessageId = null;
+  if (cfg.shopMessageId === undefined) cfg.shopMessageId = null;
+  if (cfg.eventFinishedAnnounced === undefined) cfg.eventFinishedAnnounced = false;
+  if (cfg.lastBackupAt === undefined) cfg.lastBackupAt = 0;
+  if (!cfg.wheelWon) cfg.wheelWon = { map_dlc: 0, tuning_dlc: 0, paint_dlc: 0 };
+  return cfg;
+}
+
+function normalizeProcessedData(raw) {
+  if (!raw.messages) return { messages: raw, jobIds: {}, recentDeliveries: [] }; // starý formát
+  if (!raw.jobIds) raw.jobIds = {};
+  if (!raw.recentDeliveries) raw.recentDeliveries = [];
+  return raw;
+}
+
+// Vrátí { tokens?, calendar?, processed? } z libovolného nahraného JSONu
+// (souhrnný soubor {tokens,calendar,processed} NEBO jeden ze tří samostatných souborů)
+function parseBackupInput(obj, fileName = '') {
+  const parts = {};
+  const wrapperKeys = ['tokens', 'calendar', 'processed'];
+  const isWrapper = isPlainObject(obj) &&
+    wrapperKeys.some(k => isPlainObject(obj[k]) && !('silver' in obj[k]) && !('tbName' in obj[k])) &&
+    !('channelId' in obj) && !('jobIds' in obj) && !('silver' in obj);
+  if (isWrapper) {
+    for (const k of wrapperKeys) if (isPlainObject(obj[k])) parts[k] = obj[k];
+    return parts;
+  }
+  const kind = detectBackupKind(obj, fileName);
+  if (!kind) throw new Error(`Nepoznal jsem typ souboru "${fileName || 'bez názvu'}" (čekám tokens / calendar / processed).`);
+  parts[kind] = obj;
+  return parts;
+}
+
+async function downloadJsonAttachment(att) {
+  const res = await fetch(att.url);
+  if (!res.ok) throw new Error(`Stažení "${att.name}" selhalo (HTTP ${res.status}).`);
+  const text = (await res.text()).replace(/^\uFEFF/, '');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Soubor "${att.name}" není platný JSON.`);
+  }
+}
+
+function mergeParts(target, extra) {
+  for (const k of ['tokens', 'calendar', 'processed']) {
+    if (extra[k] && !target[k]) target[k] = extra[k];
+  }
+}
+
+async function partsFromMessage(msg) {
+  const parts = {};
+  for (const att of msg.attachments.values()) {
+    if (!/\.json$/i.test(att.name || '')) continue;
+    const obj = await downloadJsonAttachment(att);
+    mergeParts(parts, parseBackupInput(obj, att.name));
+  }
+  return parts;
+}
+
+// Najde nejnovější zálohu od bota (zpráva, která obsahuje tokens-*.json)
+async function findLatestBackupMessage(ch) {
+  let before;
+  for (let page = 0; page < BACKUP_SCAN_PAGES; page++) {
+    const batch = await ch.messages.fetch(before ? { limit: 100, before } : { limit: 100 });
+    if (!batch.size) break;
+    const sorted = [...batch.values()].sort((a, b) => b.createdTimestamp - a.createdTimestamp);
+    for (const m of sorted) {
+      if (!m.author?.bot) continue;
+      const hasTokens = [...m.attachments.values()].some(a => /^tokens-.*\.json$/i.test(a.name || ''));
+      if (hasTokens) return m;
+    }
+    before = sorted[sorted.length - 1].id;
+  }
+  return null;
+}
+
+function describeParts(parts) {
+  const lines = [];
+  if (parts.tokens) {
+    const entries = Object.values(parts.tokens);
+    const silver = entries.reduce((s, e) => s + (Number(e.silver) || 0), 0);
+    const gold = entries.reduce((s, e) => s + (Number(e.gold) || 0), 0);
+    lines.push(`• **tokens** – řidičů: **${entries.length}**, součet ${S()} **${silver}** / ${G()} **${gold}**`);
+  }
+  if (parts.calendar) {
+    lines.push(`• **calendar** – poslední zveřejněný den: **${parts.calendar.lastPublishedDay ?? 0}**, uložených zpráv: **${Object.keys(parts.calendar.messages || {}).length}**`);
+  }
+  if (parts.processed) {
+    const p = normalizeProcessedData(JSON.parse(JSON.stringify(parts.processed)));
+    lines.push(`• **processed** – zpracovaných zpráv: **${Object.keys(p.messages || {}).length}**`);
+  }
+  return lines.join('\n');
+}
+
+function snapshotCurrentFiles() {
+  try {
+    const dir = path.join(__dirname, 'pre-restore');
+    fs.mkdirSync(dir, { recursive: true });
+    const stamp = formatBackupStamp();
+    for (const [name, p] of [['tokens', TOKENS_PATH], ['calendar', CONFIG_PATH], ['processed', PROCESSED_PATH]]) {
+      if (fs.existsSync(p)) fs.copyFileSync(p, path.join(dir, `${name}-${stamp}.json`));
+    }
+  } catch (err) {
+    console.warn('Nepodařilo se uložit pojistnou kopii před obnovou:', err.message);
+  }
+}
+
+// Přepíše data v paměti (objekty se mění "na místě", takže zůstávají platné všechny odkazy) i soubory na disku
+function applyBackupParts(parts) {
+  if (parts.tokens) {
+    const fresh = JSON.parse(JSON.stringify(parts.tokens));
+    for (const k of Object.keys(tokens)) delete tokens[k];
+    for (const [key, entry] of Object.entries(fresh)) {
+      if (!entry.tbName) entry.tbName = key;
+      if (typeof entry.silver !== 'number') entry.silver = Number(entry.silver) || 0;
+      if (typeof entry.gold !== 'number') entry.gold = Number(entry.gold) || 0;
+      if (entry.discordId === undefined) entry.discordId = null;
+      ensureUserFields(entry);
+      tokens[key] = entry;
+    }
+    saveTokens(tokens);
+  }
+  if (parts.calendar) {
+    const fresh = applyConfigDefaults(JSON.parse(JSON.stringify(parts.calendar)));
+    for (const k of Object.keys(config)) delete config[k];
+    Object.assign(config, fresh);
+    saveConfig(config);
+  }
+  if (parts.processed) {
+    const fresh = normalizeProcessedData(JSON.parse(JSON.stringify(parts.processed)));
+    for (const k of Object.keys(processed)) delete processed[k];
+    Object.assign(processed, fresh);
+    saveProcessed(processed);
+  }
+}
+
+// Po nasazení: když bot nemá žádná data (tokens.json chybí/je prázdný), načte poslední zálohu z kanálu záloh.
+async function autoRestoreFromBackupChannel() {
+  if (!AUTO_RESTORE_ENABLED || !BACKUP_CHANNEL_ID) return false;
+  const hasData = Object.keys(tokens).length > 0;
+  if (hasData && !FORCE_RESTORE_ON_START) return false;
+
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const ch = await client.channels.fetch(BACKUP_CHANNEL_ID);
+      if (!ch || !ch.isTextBased()) throw new Error('Kanál záloh nelze číst.');
+      const msg = await findLatestBackupMessage(ch);
+      if (!msg) {
+        await sendAdminLog(`⚠️ **Obnova zálohy:** v <#${BACKUP_CHANNEL_ID}> jsem nenašel žádnou zálohu s \`tokens-*.json\`. Bot startuje s prázdnými daty.`);
+        return false;
+      }
+      const parts = await partsFromMessage(msg);
+      for (const kind of ['tokens', 'calendar', 'processed']) {
+        if (!parts[kind]) continue;
+        const problem = validateBackupPart(kind, parts[kind]);
+        if (problem) throw new Error(problem);
+      }
+      if (!parts.tokens) throw new Error('Ve zprávě se zálohou chybí tokens soubor.');
+
+      snapshotCurrentFiles();
+      applyBackupParts(parts);
+      console.log(`♻️ Záloha obnovena ze zprávy ${msg.id}.`);
+      await sendAdminLog(
+        `♻️ **Automatická obnova zálohy** ze zprávy ${msg.url} (<t:${Math.floor(msg.createdTimestamp / 1000)}:f>):\n${describeParts(parts)}`
+      );
+      return true;
+    } catch (err) {
+      lastErr = err;
+      console.warn(`Auto-obnova zálohy – pokus ${attempt}/3 selhal:`, err.message);
+      await new Promise(r => setTimeout(r, 3000 * attempt));
+    }
+  }
+
+  // Nepovedlo se – pozastavíme zálohování, aby prázdná data nepřebila dobrou zálohu v kanálu
+  backupsPaused = true;
+  await sendAdminLog(
+    `❌ **Automatická obnova zálohy selhala:** \`${lastErr?.message}\`\n` +
+    `⏸️ Automatické zálohování je **pozastavené**, dokud zálohu neobnovíš ručně přes \`/admin-restore\` (nebo nerestartuješ bota).`
+  );
+  return false;
 }
 
 async function sendEventLog(content) {
@@ -2202,6 +2433,15 @@ const commands = [
     .addIntegerOption(o => o.setName("stribrne").setDescription("Počet stříbrných žetonů").setRequired(false))
     .addIntegerOption(o => o.setName("uhli").setDescription("Počet kusů uhlí od čerta").setRequired(false))
     .addStringOption(o => o.setName("tb_nick").setDescription("Volitelné: konkrétní nick").setRequired(false))
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
+    .setName("admin-restore")
+    .setDescription("ADMIN: obnoví zálohu (bez příloh = nejnovější záloha z kanálu záloh).")
+    .addAttachmentOption(o => o.setName("soubor").setDescription("Souhrnný JSON ({tokens,calendar,processed}) nebo jeden ze 3 souborů").setRequired(false))
+    .addAttachmentOption(o => o.setName("tokens").setDescription("tokens-*.json").setRequired(false))
+    .addAttachmentOption(o => o.setName("calendar").setDescription("calendar-*.json").setRequired(false))
+    .addAttachmentOption(o => o.setName("processed").setDescription("processed-*.json").setRequired(false))
+    .addStringOption(o => o.setName("zprava_id").setDescription("ID zprávy se zálohou v kanálu záloh (výchozí: nejnovější)").setRequired(false))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator)
 ].map(c => c.toJSON());
 
@@ -3059,6 +3299,86 @@ client.on("interactionCreate", async interaction => {
     return;
   }
 
+  if (interaction.commandName === "admin-restore") {
+    await interaction.deferReply({ ephemeral: true });
+    try {
+      const parts = {};
+      let sourceText = '';
+
+      const fileOpt = interaction.options.getAttachment("soubor");
+      const explicit = {
+        tokens: interaction.options.getAttachment("tokens"),
+        calendar: interaction.options.getAttachment("calendar"),
+        processed: interaction.options.getAttachment("processed")
+      };
+      const msgId = interaction.options.getString("zprava_id");
+      const hasUploads = !!fileOpt || Object.values(explicit).some(Boolean);
+
+      if (hasUploads) {
+        if (fileOpt) mergeParts(parts, parseBackupInput(await downloadJsonAttachment(fileOpt), fileOpt.name));
+        for (const [kind, att] of Object.entries(explicit)) {
+          if (!att) continue;
+          const obj = await downloadJsonAttachment(att);
+          if (parts[kind]) delete parts[kind]; // výslovně zadaný soubor má přednost
+          parts[kind] = obj;
+        }
+        sourceText = 'nahrané soubory';
+      } else {
+        const ch = await client.channels.fetch(BACKUP_CHANNEL_ID);
+        if (!ch || !ch.isTextBased()) throw new Error('Kanál záloh nelze číst.');
+        const msg = msgId ? await ch.messages.fetch(msgId) : await findLatestBackupMessage(ch);
+        if (!msg) throw new Error('V kanálu záloh jsem nenašel žádnou zálohu.');
+        Object.assign(parts, await partsFromMessage(msg));
+        sourceText = `zpráva ${msg.url} (<t:${Math.floor(msg.createdTimestamp / 1000)}:f>)`;
+      }
+
+      if (!parts.tokens && !parts.calendar && !parts.processed) throw new Error('Nenašel jsem žádná data k obnovení.');
+      for (const kind of ['tokens', 'calendar', 'processed']) {
+        if (!parts[kind]) continue;
+        const problem = validateBackupPart(kind, parts[kind]);
+        if (problem) throw new Error(problem);
+      }
+
+      const yesId = `restore_yes_${interaction.id}`;
+      const noId = `restore_no_${interaction.id}`;
+      const row = new ActionRowBuilder().addComponents(
+        new ButtonBuilder().setCustomId(yesId).setLabel("Obnovit").setStyle(ButtonStyle.Danger),
+        new ButtonBuilder().setCustomId(noId).setLabel("Zrušit").setStyle(ButtonStyle.Secondary)
+      );
+      const reply = await interaction.editReply({
+        content:
+          `⚠️ **Opravdu obnovit zálohu?** Aktuální data se přepíšou (pojistná kopie se uloží do složky \`pre-restore\`).\n` +
+          `Zdroj: ${sourceText}\n${describeParts(parts)}`,
+        components: [row]
+      });
+
+      const btn = await reply.awaitMessageComponent({
+        filter: i => i.user.id === interaction.user.id && (i.customId === yesId || i.customId === noId),
+        time: 60 * 1000
+      }).catch(() => null);
+
+      if (!btn || btn.customId === noId) {
+        if (btn) await btn.deferUpdate().catch(() => {});
+        return interaction.editReply({ content: "❎ Obnova zálohy zrušena.", components: [] });
+      }
+
+      await btn.deferUpdate();
+      snapshotCurrentFiles();
+      applyBackupParts(parts);
+      backupsPaused = false;
+
+      await sendAdminLog(`♻️ **ADMIN-RESTORE:** ${interaction.user} obnovil zálohu (${sourceText}):\n${describeParts(parts)}`);
+      await interaction.editReply({ content: `✅ Záloha obnovena:\n${describeParts(parts)}`, components: [] });
+
+      updateLiveLeaderboard().catch(console.error);
+      ensureShopMessage().catch(console.error);
+    } catch (err) {
+      console.error(err);
+      await interaction.editReply({ content: `❌ Obnova se nepovedla: ${err.message}`, components: [] }).catch(() => {});
+    }
+    return;
+  }
+
   if (interaction.commandName === "admin-dump") {
     const file = new AttachmentBuilder(Buffer.from(JSON.stringify(tokens, null, 2), 'utf8'), { name: `tokens-2026-${Date.now()}.json` });
     await sendAdminLog(`📤 **ADMIN-DUMP:** ${interaction.user} vyexportoval zálohu \`tokens.json\`.`);
@@ -3663,6 +3983,9 @@ client.once("ready", async () => {
   console.log(`✅ Bot 2026 (TB + TruckyApp) přihlášen jako ${client.user.tag}`);
 
   await resolveCustomEmojis();
+
+  // Nejdřív obnova zálohy (když je bot po nasazení prázdný), teprve potom cokoliv publikovat / zálohovat
+  await autoRestoreFromBackupChannel();
 
   const mapLeft = Math.max(0, WHEEL_LIMITS.map_dlc - config.wheelWon.map_dlc);
   const tuningLeft = Math.max(0, WHEEL_LIMITS.tuning_dlc - config.wheelWon.tuning_dlc);
