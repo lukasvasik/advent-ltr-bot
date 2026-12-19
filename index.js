@@ -1065,12 +1065,12 @@ function addCoal(tbName, amount = 1) {
   saveTokens(tokens);
 }
 
-function getTokensForDiscordUser(discordId) {
+function getTokensForDiscordUser(discordId, onlyNick = null) {
   let totalSilver = 0, totalGold = 0, totalCoal = 0, totalJobs = 0, totalKm = 0;
   const details = [];
 
   for (const [tbName, data] of Object.entries(tokens)) {
-    if (data.discordId === discordId) {
+    if (onlyNick ? tbName === onlyNick : data.discordId === discordId) {
       ensureUserFields(data);
       totalSilver += data.silver;
       totalGold += data.gold;
@@ -1083,10 +1083,11 @@ function getTokensForDiscordUser(discordId) {
   return { totalSilver, totalGold, totalCoal, details, totalJobs, totalKm };
 }
 
-function getFavoriteRouteForDiscordUser(discordId) {
+function getFavoriteRouteForDiscordUser(discordId, onlyNick = null) {
   let bestRoute = null, bestJobs = 0;
-  for (const [, data] of Object.entries(tokens)) {
-    if (data.discordId !== discordId || !data.stats?.routes) continue;
+  for (const [tbName, data] of Object.entries(tokens)) {
+    if (onlyNick ? tbName !== onlyNick : data.discordId !== discordId) continue;
+    if (!data.stats?.routes) continue;
     for (const [routeKey, rStats] of Object.entries(data.stats.routes)) {
       if ((rStats.jobs || 0) > bestJobs) {
         bestJobs = rStats.jobs;
@@ -1590,7 +1591,8 @@ async function checkHappyHourAnnouncements() {
       const endUnix = Math.floor(h.end / 1000);
       await sendEventLog(
         `⚡ **VÁNOČNÍ HAPPY HOUR PRÁVĚ ZAČALA!** ⚡\n` +
-        `Všechny eventové zakázky dokončené do <t:${endUnix}:t> (<t:${endUnix}:R>) dostávají bonus **+100 % základních ${S()}**! 🚚❄️`
+        `Všechny eventové zakázky dokončené do <t:${endUnix}:t> (<t:${endUnix}:R>) dostávají bonus **+100 % základních ${S()}**! 🚚❄️`,
+        { pingEveryone: true }
       );
       await sendAdminLog(`⚡ **Happy Hour aktivní:** běží do <t:${endUnix}:t>.`);
     }
@@ -1857,12 +1859,16 @@ async function autoRestoreFromBackupChannel() {
   return false;
 }
 
-async function sendEventLog(content) {
+async function sendEventLog(content, { pingEveryone = false } = {}) {
   const targetChannelId = EVENT_LOG_CHANNEL_ID || CH_JOBS_1;
   if (!targetChannelId) return;
   try {
     const ch = await client.channels.fetch(targetChannelId);
-    if (ch && ch.isTextBased()) await ch.send({ content, allowedMentions: { parse: [] } });
+    if (ch && ch.isTextBased()) {
+      await ch.send(pingEveryone
+        ? { content: `@everyone\n${content}`, allowedMentions: { parse: ['everyone'] } }
+        : { content, allowedMentions: { parse: [] } });
+    }
   } catch (err) {
     console.warn('Nemohu poslat event log:', err.message);
   }
@@ -2429,7 +2435,11 @@ async function launchPingiQuiz(overrideChannelId = null, isManual = false) {
 // ─────────────────────────────────────────────
 const commands = [
   new SlashCommandBuilder().setName("setup").setDescription("Nastaví kanál pro adventní kalendář 2026."),
-  new SlashCommandBuilder().setName("zetony").setDescription("Ukáže tvůj stav žetonů, uhlí, sérii, achievementy a boosty."),
+  new SlashCommandBuilder()
+    .setName("zetony")
+    .setDescription("Ukáže stav žetonů, uhlí, série, achievementů a boostů (tvůj nebo jiného hráče).")
+    .addUserOption(o => o.setName("hrac").setDescription("Volitelné: jiný hráč (Discord uživatel s propojeným účtem)").setRequired(false))
+    .addStringOption(o => o.setName("nick").setDescription("Volitelné: nick z TrucksBooku / TruckyApp (i nepropojený)").setRequired(false)),
   new SlashCommandBuilder()
     .setName("smenarna")
     .setDescription("Smění stříbrné žetony na zlaté (kurz 5 stříbrných = 1 zlatý, jednosměrná).")
@@ -2647,12 +2657,25 @@ async function runHistoryAnalysis(isFullReset = false, channelIds = JOB_CHANNELS
   return { scanned, rewarded, duplicates, suspicious, details };
 }
 
-function buildUserStatusEmbed(discordId) {
-  const { totalSilver, totalGold, totalCoal, details, totalJobs, totalKm } = getTokensForDiscordUser(discordId);
+function resolveTbKey(nick) {
+  if (!nick) return null;
+  const wanted = String(nick).trim().toLowerCase();
+  const wantedClean = stripClanTagsAndClean(nick).clean;
+  for (const key of Object.keys(tokens)) {
+    if (key.toLowerCase() === wanted) return key;
+  }
+  for (const key of Object.keys(tokens)) {
+    if (wantedClean && stripClanTagsAndClean(key).clean === wantedClean) return key;
+  }
+  return null;
+}
+
+function buildUserStatusEmbed(discordId, onlyNick = null, label = null) {
+  const { totalSilver, totalGold, totalCoal, details, totalJobs, totalKm } = getTokensForDiscordUser(discordId, onlyNick);
   if (details.length === 0) return null;
 
   const lines = details.map(d => `• **${d.tbName}** — ${G()} ${d.gold} | ${S()} ${d.silver} | 🪨 ${d.coal}`);
-  const { routeKey, jobs } = getFavoriteRouteForDiscordUser(discordId);
+  const { routeKey, jobs } = getFavoriteRouteForDiscordUser(discordId, onlyNick);
 
   const primary = details[0];
   const now = Date.now();
@@ -2681,7 +2704,7 @@ function buildUserStatusEmbed(discordId) {
   if (routeKey && jobs > 0) statsText += `⭐ Nejčastější trasa: **${formatRouteKey(routeKey)}** (**${jobs}×**)\n`;
 
   return {
-    title: "💰 Stav žetonů, série & achievementy (2026)",
+    title: label ? `💰 Stav žetonů, série & achievementy (2026) – ${label}` : "💰 Stav žetonů, série & achievementy (2026)",
     description:
       `${G()} Zlaté (do finální točky & žebříčku): **${totalGold}**\n` +
       `${S()} Stříbrné (na obchod, směnárnu & hry): **${totalSilver}**\n` +
@@ -2973,6 +2996,34 @@ client.on("interactionCreate", async interaction => {
   }
 
   if (interaction.commandName === "zetony") {
+    const targetUser = interaction.options.getUser("hrac");
+    const targetNick = interaction.options.getString("nick");
+
+    if (targetNick) {
+      const key = resolveTbKey(targetNick);
+      const embedByNick = key ? buildUserStatusEmbed(null, key, key) : null;
+      if (!embedByNick) {
+        return interaction.reply({ content: `❌ Nick **${targetNick}** jsem v eventu nenašel.`, ephemeral: true });
+      }
+      return interaction.reply({
+        content: `📣 ${interaction.user} si zobrazil stav hráče **${key}**:`,
+        embeds: [embedByNick],
+        allowedMentions: { parse: [] }
+      });
+    }
+
+    if (targetUser && targetUser.id !== interaction.user.id) {
+      const embedOther = buildUserStatusEmbed(targetUser.id, null, targetUser.username);
+      if (!embedOther) {
+        return interaction.reply({ content: `❌ ${targetUser} nemá propojený žádný účet (zkus zadat jeho nick).`, ephemeral: true, allowedMentions: { parse: [] } });
+      }
+      return interaction.reply({
+        content: `📣 ${interaction.user} si zobrazil stav hráče ${targetUser}:`,
+        embeds: [embedOther],
+        allowedMentions: { parse: [] }
+      });
+    }
+
     const embed = buildUserStatusEmbed(interaction.user.id);
     if (!embed) return interaction.reply({ content: `${interaction.user}, nemáš propojený žádný účet. Použij nejdřív \`/link\`.` });
     return interaction.reply({ content: `📣 ${interaction.user}, tady je tvůj aktuální stav:`, embeds: [embed] });
@@ -3896,7 +3947,11 @@ client.on('messageCreate', async (message) => {
 
     const entry = ensureTbEntry(job.driver);
     const match = findMatchingRoute(job.rawOrigin, job.rawDest, ts, entry);
-    if (!match) continue;
+    const jobSource = message.channel.id === CH_JOBS_2 ? 'TruckyApp' : 'TrucksBook';
+    const jobHead =
+      `🚛 ${entry.discordId ? `<@${entry.discordId}>` : `**${entry.tbName}**`} dokončil zakázku ` +
+      `**${job.rawOrigin} → ${job.rawDest}**${job.km !== null ? ` (${job.km} km)` : ''} • ${jobSource}${job.isReal ? ' • 🌍 reálná statistika' : ''}`;
+    if (!match) continue; // zakázky mimo adventní trasu dne se do logu nepíšou
 
     markJobProcessed(message.id, job.jobId, entry.tbName, job.rawOrigin, job.rawDest, ts);
     await tryAutoLinkTbToDiscord(entry.tbName);
@@ -3940,6 +3995,11 @@ client.on('messageCreate', async (message) => {
     const goldToAdd = match.route.gold * goldMult;
 
     addTokens(entry.tbName, silverToAdd, goldToAdd);
+
+    await sendEventLog(
+      `${jobHead}\n✅ Adventní Den #${match.route.day}: **+${silverToAdd} ${S()}**` +
+      `${goldToAdd > 0 ? ` a **+${goldToAdd} ${G()}**` : ''}${hasHH ? ' • ⚡ Happy Hour' : ''}${hasTires ? ' • ❄️ zimní pneu' : ''}`
+    );
 
     await checkAndGrantAchievementsAndStreaks(entry.tbName, match.route.day, ts, true);
 
