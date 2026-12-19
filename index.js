@@ -48,7 +48,7 @@ const BACKUP_CHANNEL_ID = process.env.BACKUP_CHANNEL_ID || '1579147399396462693'
 const TICKET_CHANNEL_ID = process.env.TICKET_CHANNEL_ID || '1225533050616676544';                     // Ticket kanál
 
 // Volitelné kanály z .env
-const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || null;     // Hlášky Grinch/Santa/Konvoj/Anti-cheat/HH
+const EVENT_LOG_CHANNEL_ID = process.env.EVENT_LOG_CHANNEL_ID || '1576719555974140076';     // Hlášky Grinch/Santa/Konvoj/Anti-cheat/HH
 const PINGI_QUIZ_CHANNEL_ID = process.env.PINGI_QUIZ_CHANNEL_ID || null;   // Kanál pro Pingiho otázky
 
 // Role
@@ -125,7 +125,7 @@ async function resolveCustomEmojis() {
 // KOLO ŠTĚSTÍ – GIF, LIMITY FONDU & OBRÁZKY VÝHER
 // ─────────────────────────────────────────────
 // Tip: Nahraj GIF na Imgur a vlož sem přímý odkaz končící na .gif
-const WHEEL_SPIN_GIF = 'https://cdn.jumpshare.com/preview/Bv6H_K-t6zPDn_ZIdFASczsskUn1TOVbAb17FDD4f3uZcgGqVIXyNhQUyjBt1uepRqqrWlBGJRROiicykbA-wJU9x-rDa7eNpOdGof-eC0U-kPHS19H4h3unf';
+const WHEEL_SPIN_GIF = 'https://i.ibb.co/nsmHRD4P/Gemini-Generated-Gif-k83x5sk83x5sk83x.gif';
 const WHEEL_SPIN_DURATION_MS = 3500;
 
 const WHEEL_LIMITS = {
@@ -893,11 +893,26 @@ function extractJobDataFromEmbed(embed) {
   }
   if (!driver) return null;
 
-  const fromField = embed.fields?.find(f => f.name && /(odkud|from|source|start)/i.test(f.name));
-  const toField   = embed.fields?.find(f => f.name && /(kam|to|destination|end)/i.test(f.name));
+  // Zrušené / opuštěné zakázky z TruckyApp se nepočítají
+  if (embed.title && /job\s+(cancel|abandon)/i.test(embed.title)) return null;
 
-  let rawOrigin = fromField?.value ? normalizeLocation(fromField.value) : '';
-  let rawDest   = toField?.value   ? normalizeLocation(toField.value)   : '';
+  // TruckyApp: sloučený formát pole, např. název "🗺️ Calais to Duisburg", hodnota "407 km"
+  let truckyRoute = null;
+  for (const f of embed.fields || []) {
+    const nm = String(f.name || '').trim();
+    const rm = nm.match(/^[^A-Za-zÀ-ž]*([A-Za-zÀ-ž][^\n]*?)\s+to\s+([A-Za-zÀ-ž][^\n]*?)\s*$/iu);
+    const kv = String(f.value || '').match(/^\s*([\d\s.,]+?)\s*(km|mi)\b/i);
+    if (rm && kv) {
+      truckyRoute = { from: normalizeLocation(rm[1]), to: normalizeLocation(rm[2]), num: kv[1], unit: kv[2] };
+      break;
+    }
+  }
+
+  const fromField = truckyRoute ? null : embed.fields?.find(f => f.name && /(odkud|from|source|start)/i.test(f.name));
+  const toField   = truckyRoute ? null : embed.fields?.find(f => f.name && /(kam|to|destination|end)/i.test(f.name));
+
+  let rawOrigin = truckyRoute ? truckyRoute.from : (fromField?.value ? normalizeLocation(fromField.value) : '');
+  let rawDest   = truckyRoute ? truckyRoute.to   : (toField?.value   ? normalizeLocation(toField.value)   : '');
 
   const allText = [
     embed.title,
@@ -922,7 +937,14 @@ function extractJobDataFromEmbed(embed) {
     allText.match(/(?:Uznaná vzdálenost|Uznana vzdalenost|Distance|Driven Distance|Vzdálenost|Vzdialenosť|Trajet|Strecke|Przejechany dystans)\s*[:\n]?\s*([\d\s.,]+)\s*(km|mi)/im) ||
     allText.match(/(?:^|\s)([\d\s.,]{1,8})\s*(km|mi)(?:\s|$)/i);
 
-  if (kmMatch) {
+  if (truckyRoute) {
+    let numStr = truckyRoute.num.replace(/\s+/g, '');
+    numStr = /,\d{3}$/.test(numStr) ? numStr.replace(',', '') : numStr.replace(',', '.');
+    const parsedT = Number(numStr);
+    if (!Number.isNaN(parsedT) && parsedT >= 0) {
+      km = truckyRoute.unit.toLowerCase() === 'mi' ? Math.round(parsedT * 1.60934) : Math.round(parsedT);
+    }
+  } else if (kmMatch) {
     const parsed = Number(kmMatch[1].replace(/\s+/g, '').replace(',', '.'));
     if (!Number.isNaN(parsed) && parsed >= 0) {
       km = kmMatch[2].toLowerCase().includes('mi') ? Math.round(parsed * 1.60934) : Math.round(parsed);
@@ -1840,7 +1862,7 @@ async function sendEventLog(content) {
   if (!targetChannelId) return;
   try {
     const ch = await client.channels.fetch(targetChannelId);
-    if (ch && ch.isTextBased()) await ch.send({ content });
+    if (ch && ch.isTextBased()) await ch.send({ content, allowedMentions: { parse: [] } });
   } catch (err) {
     console.warn('Nemohu poslat event log:', err.message);
   }
@@ -1903,6 +1925,65 @@ function buildPingiShopPayload() {
   return { embeds: [embed], components: [row] };
 }
 
+// ─────────────────────────────────────────────
+// DOHLEDÁNÍ EXISTUJÍCÍCH ZPRÁV BOTA (aby se po obnově / ztrátě ID nezakládaly duplicity)
+// ─────────────────────────────────────────────
+async function resolvePersistentMessage(channel, storedId, matcher, scanLimit = 100) {
+  if (storedId) {
+    try {
+      const m = await channel.messages.fetch(storedId);
+      if (m && m.author?.id === client.user.id) return m;
+    } catch {}
+  }
+  try {
+    const batch = await channel.messages.fetch({ limit: scanLimit });
+    const found = [...batch.values()]
+      .filter(m => m.author?.id === client.user.id && matcher(m))
+      .sort((a, b) => b.createdTimestamp - a.createdTimestamp);
+    return found[0] || null;
+  } catch {
+    return null;
+  }
+}
+
+function embedTitleOf(m) {
+  return String(m.embeds?.[0]?.title || '');
+}
+
+function isRouteMessage(m, day) {
+  return embedTitleOf(m).endsWith(`Den #${day}`) && embedTitleOf(m).includes('Adventní kalendář');
+}
+
+// Report o zpětném doplnění zakázek do Admin Logu (s pingem admin role)
+async function sendBackfillReport(title, result, triggeredBy = null) {
+  if (!ADMIN_LOG_CHANNEL_ID) return;
+  try {
+    const ch = await client.channels.fetch(ADMIN_LOG_CHANNEL_ID);
+    if (!ch || !ch.isTextBased()) return;
+    const ping = ADMIN_ROLE_ID ? `<@&${ADMIN_ROLE_ID}> ` : '';
+    const details = result.details || [];
+    const shown = details.slice(0, 12).map(d =>
+      `• **${d.driver}** — ${d.from} ↔ ${d.to} (Den #${d.day}${d.km != null ? `, ${d.km} km` : ''}${d.isReal ? ', reálná' : ''}): ` +
+      `+${d.silver} ${S()}${d.gold ? ` +${d.gold} ${G()}` : ''}`
+    );
+    if (details.length > shown.length) shown.push(`… a dalších **${details.length - shown.length}**`);
+
+    let content =
+      `${ping}📊 **${title}**${triggeredBy ? ` (spustil ${triggeredBy})` : ''}\n` +
+      `Prohlédnuto zpráv: **${result.scanned}** • doplněno odměn: **${result.rewarded}** • ` +
+      `duplikátů: **${result.duplicates}** • zamítnuto (< ${MIN_VALID_KM} km): **${result.suspicious}**` +
+      (shown.length ? `\n${shown.join('\n')}` : '');
+    if (content.length > 1900) content = content.slice(0, 1890) + '…';
+
+    await ch.send({
+      content,
+      allowedMentions: ADMIN_ROLE_ID ? { roles: [ADMIN_ROLE_ID] } : { parse: [] }
+    });
+  } catch (err) {
+    console.warn('Nemohu poslat report o zpětném doplnění:', err.message);
+  }
+}
+
 async function ensureShopMessage() {
   if (!SHOP_CHANNEL_ID) return;
   try {
@@ -1911,10 +1992,14 @@ async function ensureShopMessage() {
 
     const payload = buildPingiShopPayload();
 
-    if (config.shopMessageId) {
+    const existingShop = await resolvePersistentMessage(channel, config.shopMessageId, m => embedTitleOf(m).includes('Pingiho vánoční obchod'));
+    if (existingShop) {
       try {
-        const msg = await channel.messages.fetch(config.shopMessageId);
-        await msg.edit(payload);
+        await existingShop.edit(payload);
+        if (config.shopMessageId !== existingShop.id) {
+          config.shopMessageId = existingShop.id;
+          saveConfig(config);
+        }
         return;
       } catch {}
     }
@@ -2435,6 +2520,10 @@ const commands = [
     .addStringOption(o => o.setName("tb_nick").setDescription("Volitelné: konkrétní nick").setRequired(false))
     .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
   new SlashCommandBuilder()
+    .setName("analyzovat-trucky")
+    .setDescription("ADMIN: zpětně projde jen kanál TruckyApp a doplní neuznané zakázky (TrucksBook data se nemění).")
+    .setDefaultMemberPermissions(PermissionFlagsBits.Administrator),
+  new SlashCommandBuilder()
     .setName("admin-restore")
     .setDescription("ADMIN: obnoví zálohu (bez příloh = nejnovější záloha z kanálu záloh).")
     .addAttachmentOption(o => o.setName("soubor").setDescription("Souhrnný JSON ({tokens,calendar,processed}) nebo jeden ze 3 souborů").setRequired(false))
@@ -2477,7 +2566,7 @@ function findMatchingRoute(from, to, ts, entry) {
   return null;
 }
 
-async function runHistoryAnalysis(isFullReset = false) {
+async function runHistoryAnalysis(isFullReset = false, channelIds = JOB_CHANNELS) {
   if (isFullReset) {
     tokens = {};
     saveTokens(tokens);
@@ -2486,9 +2575,10 @@ async function runHistoryAnalysis(isFullReset = false) {
   }
 
   let scanned = 0, rewarded = 0, duplicates = 0, suspicious = 0;
+  const details = [];
 
   const allMessages = [];
-  for (const chId of JOB_CHANNELS) {
+  for (const chId of channelIds) {
     const channel = await client.channels.fetch(chId).catch(() => null);
     if (!channel || !channel.isTextBased()) continue;
 
@@ -2546,10 +2636,15 @@ async function runHistoryAnalysis(isFullReset = false) {
 
       markJobProcessed(message.id, job.jobId, job.driver, job.rawOrigin, job.rawDest, ts);
       rewarded++;
+      details.push({
+        driver: job.driver, from: job.rawOrigin, to: job.rawDest, day: match.route.day,
+        km: job.km, isReal: job.isReal,
+        silver: match.route.silver * silverMult, gold: match.route.gold * goldMult, url: message.url
+      });
     }
   }
 
-  return { scanned, rewarded, duplicates, suspicious };
+  return { scanned, rewarded, duplicates, suspicious, details };
 }
 
 function buildUserStatusEmbed(discordId) {
@@ -3275,6 +3370,26 @@ client.on("interactionCreate", async interaction => {
     return;
   }
 
+  if (interaction.commandName === "analyzovat-trucky") {
+    await interaction.reply({ content: "🔍 Procházím kanál TruckyApp a hledám neuznané zakázky...", ephemeral: true });
+    try {
+      const result = await runHistoryAnalysis(false, [CH_JOBS_2]);
+      await updateLiveLeaderboard();
+      await sendBackfillReport('ANALYZOVAT-TRUCKY – zpětné doplnění zakázek', result, `${interaction.user}`);
+      await interaction.followUp({
+        content:
+          `✅ Hotovo (jen TruckyApp).\nProhlédnuto zpráv: **${result.scanned}**\nDoplněno odměn: **${result.rewarded}**\n` +
+          `Ignorováno duplikátů / už uznaných: **${result.duplicates}**\nZamítnuto (< ${MIN_VALID_KM} km): **${result.suspicious}**`,
+        ephemeral: true
+      });
+    } catch (err) {
+      console.error(err);
+      await sendAdminLog(`❌ **Chyba při analyzovat-trucky** (${interaction.user}): \`${err.message}\``);
+      await interaction.followUp({ content: "❌ Chyba při analýze, koukni do logů.", ephemeral: true });
+    }
+    return;
+  }
+
   if (interaction.commandName === "analyzovat" || interaction.commandName === "fullanalyze") {
     const isFull = interaction.commandName === "fullanalyze";
     await interaction.reply({
@@ -3891,19 +4006,31 @@ async function autoUpdate() {
   const route = ROUTES.find(r => r.day === todaysDay);
   if (!route) return;
 
-  const msg = await channel.send({
-    content: '@everyone',
-    embeds: [buildEmbed(route, "ACTIVE")],
-    components: buildRouteButton(route, "ACTIVE"),
-    allowedMentions: { parse: ['everyone'] }
-  });
+  // Když zpráva dnešního dne už v kanálu existuje (např. po ztrátě calendar.json), jen ji upravíme – bez duplicity a bez dalšího @everyone
+  let msg = await resolvePersistentMessage(channel, config.messages[todaysDay], m => isRouteMessage(m, todaysDay));
+  if (msg) {
+    await msg.edit({
+      embeds: [buildEmbed(route, "ACTIVE")],
+      components: buildRouteButton(route, "ACTIVE")
+    });
+    console.log(`♻️ Den ${todaysDay} už v kanálu existoval – zpráva ${msg.id} jen aktualizována.`);
+  } else {
+    msg = await channel.send({
+      content: '@everyone',
+      embeds: [buildEmbed(route, "ACTIVE")],
+      components: buildRouteButton(route, "ACTIVE"),
+      allowedMentions: { parse: ['everyone'] }
+    });
+  }
 
   config.messages[todaysDay] = msg.id;
 
   const yesterday = todaysDay - 1;
-  if (config.messages[yesterday]) {
+  if (yesterday >= 1) {
     try {
-      const oldMsg = await channel.messages.fetch(config.messages[yesterday]);
+      const oldMsg = await resolvePersistentMessage(channel, config.messages[yesterday], m => isRouteMessage(m, yesterday));
+      if (!oldMsg) throw new Error('zpráva předchozího dne nenalezena');
+      config.messages[yesterday] = oldMsg.id;
       const expiredRoute = ROUTES.find(r => r.day === yesterday);
       if (expiredRoute) {
         await oldMsg.edit({
@@ -3960,10 +4087,14 @@ async function updateLiveLeaderboard() {
       }
     };
 
-    if (config.liveLeaderboardMessageId) {
+    const existingBoard = await resolvePersistentMessage(channel, config.liveLeaderboardMessageId, m => embedTitleOf(m).includes('TOP 25 Řidičů'));
+    if (existingBoard) {
       try {
-        const msg = await channel.messages.fetch(config.liveLeaderboardMessageId);
-        await msg.edit({ embeds: [embed] });
+        await existingBoard.edit({ embeds: [embed] });
+        if (config.liveLeaderboardMessageId !== existingBoard.id) {
+          config.liveLeaderboardMessageId = existingBoard.id;
+          saveConfig(config);
+        }
         return;
       } catch {}
     }
@@ -4019,10 +4150,12 @@ client.once("ready", async () => {
 
   setInterval(async () => {
     try {
-      const { scanned, rewarded } = await runHistoryAnalysis(false);
+      const analysis = await runHistoryAnalysis(false);
+      const { scanned, rewarded } = analysis;
       if (rewarded > 0) {
         console.log(`[AUTO-ANALYZE] Prohlédnuto ${scanned}, nových odměn: ${rewarded}.`);
         await updateLiveLeaderboard();
+        await sendBackfillReport('Automatické zpětné doplnění zakázek', analysis);
       }
     } catch (err) {
       console.error('[AUTO-ANALYZE] Chyba:', err);
