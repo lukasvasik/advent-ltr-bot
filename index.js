@@ -74,7 +74,7 @@ const EVENT_FINISH_IMAGE = 'https://i.imgur.com/ohl017W.png';
 const BRAND_COLOR = 0xFF2C57;
 const CONVOY_WINDOW_MS = 2 * 60 * 1000;      // 2 minuty rozestup pro Vánoční konvoj
 const CONVOY_BONUS_SILVER = 5;               // Odměna za konvoj
-const DUPLICATE_WINDOW_MS = 10 * 60 * 1000;  // 10 minut křížová ochrana proti duplikátům (TB + TruckyApp)
+const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;   // 5 minut křížová ochrana proti duplikátům (TB + TruckyApp)
 const MIN_VALID_KM = 100;                    // Anti-cheat limit (pod 100 km = podezření na teleportaci)
 const GIFT_GAME_COST = 5;                    // Vstupné do Hledání dárků (2 dárky = 3×, 3 dárky = 5×)
 const REINDEER_BET_COST = 10;                // Sázka do Vánočních dostihů sobů
@@ -1311,20 +1311,41 @@ function saveProcessed(data) {
 
 let processed = loadProcessed();
 
+// Čistá pomocná vrstva jen pro duplikáty TB + TruckyApp
+// (buildRouteKey a checkConvoyBonus pro Vánoční konvoj zůstávají beze změny)
+function buildCanonicalPairKey(from, to) {
+  const a = normalizeCityName(from) || String(from || '').trim().toLowerCase();
+  const b = normalizeCityName(to) || String(to || '').trim().toLowerCase();
+  if (!a || !b) return '';
+  return [a, b].sort().join(' <-> ');
+}
+
+function getDeliveryPairKey(d) {
+  if (!d) return '';
+  if (d.pairKey) return d.pairKey;
+  if (!d.routeKey) return '';
+  const parts = String(d.routeKey).split('->').map(s => s.trim());
+  if (parts.length !== 2) return '';
+  return buildCanonicalPairKey(parts[0], parts[1]);
+}
+
+function isCrossAppDuplicate(driverNorm, pairKey, ts) {
+  if (!driverNorm || !pairKey) return false;
+  return processed.recentDeliveries.some(d =>
+    d.driverNorm === driverNorm &&
+    getDeliveryPairKey(d) === pairKey &&
+    Math.abs(ts - d.ts) <= DUPLICATE_WINDOW_MS
+  );
+}
+
 function isDuplicateJob(messageId, jobId, driver, from, to, ts) {
   if (processed.messages[messageId]) return 'message_id';
   if (jobId && processed.jobIds[jobId]) return 'job_id';
 
   const driverNorm = stripClanTagsAndClean(driver).clean;
-  const routeKey = buildRouteKey(from, to);
+  const pairKey = buildCanonicalPairKey(from, to);
 
-  const dup = processed.recentDeliveries.find(d =>
-    d.driverNorm === driverNorm &&
-    d.routeKey === routeKey &&
-    Math.abs(ts - d.ts) <= DUPLICATE_WINDOW_MS
-  );
-
-  if (dup) return 'cross_app_window';
+  if (isCrossAppDuplicate(driverNorm, pairKey, ts)) return 'cross_app_window';
   return null;
 }
 
@@ -1335,6 +1356,7 @@ function markJobProcessed(messageId, jobId, driver, from, to, ts) {
   processed.recentDeliveries.push({
     driverNorm: stripClanTagsAndClean(driver).clean,
     routeKey: buildRouteKey(from, to),
+    pairKey: buildCanonicalPairKey(from, to),
     ts
   });
 
